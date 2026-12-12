@@ -1,0 +1,2 @@
+# TradingviewNew
+Personalized Tradingview application 
