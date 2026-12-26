@@ -133,7 +133,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         return data.id;
       });
       const temporaryId = local.id;
-      pendingDrawings.current.set(temporaryId, save);
+      pendingDrawings.current.set(temporaryId, Promise.resolve(save));
       void save.then(() => pendingDrawings.current.delete(temporaryId));
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 10) loadMore.current(); });
