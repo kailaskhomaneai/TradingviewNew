@@ -1,0 +1,59 @@
+import { z } from "zod";
+import { search, symbols } from "../../market/symbols";
+import type { MarketDataProvider } from "../provider";
+
+const nums = z.array(z.number().nullable());
+const schema = z.object({ chart: z.object({ result: z.array(z.object({
+  timestamp: z.array(z.number()).default([]),
+  indicators: z.object({ quote: z.array(z.object({
+    open: nums.optional(), high: nums.optional(), low: nums.optional(), close: nums.optional(), volume: nums.optional(),
+  })) }),
+})).min(1) }) });
+
+export function parseYahoo(json: unknown) {
+  const r = schema.parse(json).chart.result[0], q = r.indicators.quote[0];
+  const rows = r.timestamp.flatMap((t, i) => {
+    const open = q.open?.[i], high = q.high?.[i], low = q.low?.[i], close = q.close?.[i];
+    if (open == null || high == null || low == null || close == null) return [];
+    // Normalise to UTC midnight of the IST trading date.
+    return [{ time: Math.floor((t + 19800) / 86400) * 86400, open, high, low, close, volume: q.volume?.[i] ?? 0 }];
+  });
+  // Yahoo can repeat the current day; keep the latest row per date.
+  return [...new Map(rows.map((c) => [c.time, c])).values()];
+}
+
+const found = z.object({ quotes: z.array(z.object({ symbol: z.string(), shortname: z.string().optional(), longname: z.string().optional(), quoteType: z.string().optional() })) });
+
+/** Live symbol search across all NSE (.NS) and BSE (.BO) listings. Falls back to the starter list if Yahoo is unavailable. */
+async function searchYahoo(q: string) {
+  const local = search(q);
+  try {
+    const res = await fetch(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=20&newsCount=0&listsCount=0`,
+      { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return local;
+    const remote = found.parse(await res.json()).quotes.flatMap((x) => {
+      const m = /^(.+)\.(NS|BO)$/.exec(x.symbol);
+      if (!m || x.quoteType === "OPTION") return [];
+      return [{ ticker: m[1], name: x.longname ?? x.shortname ?? m[1], exchange: m[2] === "NS" ? ("NSE" as const) : ("BSE" as const), isIndex: false }];
+    });
+    const seen = new Set(local.map((s) => s.exchange + s.ticker));
+    return [...local, ...remote.filter((s) => !seen.has(s.exchange + s.ticker))].slice(0, 20);
+  } catch {
+    return local;
+  }
+}
+
+export const yahooProvider: MarketDataProvider = {
+  name: "yahoo",
+  searchSymbols: searchYahoo,
+  async getCandles({ symbol, exchange, from, to }) {
+    const known = symbols.find((s) => s.ticker === symbol && s.exchange === exchange);
+    const id = known?.yahoo ?? `${symbol}.${exchange === "NSE" ? "NS" : "BO"}`;
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(id)}?interval=1d&period1=${from}&period2=${to}`,
+      { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (res.status === 429) throw new Error("Yahoo is rate limiting requests. Try again in a few minutes.");
+    if (res.status === 404) throw new Error(`Symbol not found: ${exchange}:${symbol}`);
+    if (!res.ok) throw new Error(`Yahoo request failed (${res.status})`);
+    return parseYahoo(await res.json());
+  },
+};

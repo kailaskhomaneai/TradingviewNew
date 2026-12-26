@@ -1,6 +1,8 @@
 # CLAUDE.md — TradingviewNew (Charting)
 
-A personal, single-user, TradingView-style **charting** web app for **Indian equities (NSE/BSE)**. This spec covers charting only: chart types, drawing tools, indicators, layouts, and the minimum data plumbing to feed them. **Delayed market data is acceptable for now.**
+A personal, single-user, TradingView-style **charting** web app for **Indian equities (NSE/BSE)**. This spec covers charting only: chart types, drawing tools, indicators, layouts, and the minimum data plumbing to feed them.
+
+**Decisions already made:** delayed market data is acceptable; the **MVP is daily-only** (1D/1W/1M, no intraday); login is **Google** via Supabase Auth; no extra indicators or drawing tools beyond the lists in sections 5.3 and 6. Intraday support comes in Phase 3.
 
 Build in phases (section 11). Finish and verify each phase before starting the next.
 
@@ -66,7 +68,7 @@ type Candle = { time: number /* unix seconds, UTC */; open: number; high: number
 - Yahoo is unofficial: it can rate-limit, change format, or limit intraday history depth. Wrap it defensively, validate responses with Zod, and show clear UI errors. Do not assume it will stay stable.
 - Server-side cache: closed-day candles are immutable (cache long); the current day's candle uses a short TTL. Dedupe concurrent identical requests.
 - Always show a freshness label on the chart: "Delayed" plus "As of <IST time>". Never let stale data look live.
-- Refresh the last bar by polling `/api/candles` (start at ~30–60s during market hours, pause when the tab is hidden or the market is closed). Update the last bar in place; roll a new bar when the bucket changes.
+- Refresh the latest daily bar by polling `/api/candles` every few minutes during market hours (pause when the tab is hidden or the market is closed). Update the last bar in place. Once intraday arrives (Phase 3), tighten this to ~30–60s.
 
 ### 4.2 Symbols
 - Format in the app: `EXCHANGE:TICKER` (`NSE:RELIANCE`, `BSE:500325`, `NSE:NIFTY 50`). URL is the source of truth: `/chart/NSE:RELIANCE?tf=1D`.
@@ -78,7 +80,7 @@ type Candle = { time: number /* unix seconds, UTC */; open: number; high: number
 - Store and transfer **UTC unix seconds**; display in **Asia/Kolkata (IST)** regardless of browser timezone.
 - Regular session **09:15–15:30 IST, Mon–Fri**. Keep the hours as constants in `sessions.ts`; verify against current exchange notices.
 - Holidays: a small editable JSON/table (date, exchange, description), seeded from the exchange's published list; never hardcode dates in logic. Used for the market-status badge and for weekly/monthly bucketing.
-- Intraday charts must not show overnight/weekend gaps; rely on the index-based time scale and draw a subtle session-break separator.
+- (Phase 3, intraday) Intraday charts must not show overnight/weekend gaps; rely on the index-based time scale and draw a subtle session-break separator.
 - Market status badge: Open / Pre-open / Closed, with next open time.
 
 ### 4.4 Prices and formatting
@@ -87,7 +89,7 @@ type Candle = { time: number /* unix seconds, UTC */; open: number; high: number
 - **Adjust for splits/bonus** toggle (default on). Use adjusted data from the provider when it has it; otherwise apply `adjust.ts` using a small `corporate_actions` list (ex-date, type, ratio). Unit-test with a real split and a real bonus.
 
 ### 4.5 Timeframes
-`1m, 5m, 15m, 30m, 1h, 1D, 1W, 1M`. Available intraday depth depends on the provider. Resample higher timeframes from finer data with **session-aware** buckets (an NSE 1h bar starts 09:15; weekly bars end on the last trading day). Unit-test the resampler, including holiday weeks. If a timeframe or range isn't available, say so in the UI rather than showing an empty chart.
+**MVP (Phases 1–2): `1D, 1W, 1M` only.** Hide intraday timeframes in the UI until Phase 3. **Phase 3 adds:** `1m, 5m, 15m, 30m, 1h`; available intraday depth depends on the provider. Resample higher timeframes from finer data with **session-aware** buckets (an NSE 1h bar starts 09:15; weekly bars end on the last trading day). Unit-test the resampler, including holiday weeks. If a timeframe or range isn't available, say so in the UI rather than showing an empty chart.
 
 ## 5. Chart features
 
@@ -142,7 +144,7 @@ profiles(user_id pk, display_name, settings jsonb)          -- theme, number for
 chart_layouts(id, user_id, name, is_default, config jsonb)  -- chart type, scales, indicator instances, grid
 drawings(id, user_id, exchange, ticker, layout_id nullable, type, points jsonb, style jsonb, locked, hidden)
 ```
-Index `(user_id, exchange, ticker)` on `drawings`. Auth: Supabase Auth (magic link or Google). Keep RLS on even though it is single-user.
+Index `(user_id, exchange, ticker)` on `drawings`. Auth: **Supabase Auth with Google OAuth** (configure the Google provider in the Supabase dashboard; add the Vercel production URL and `http://localhost:3000` to the allowed redirect URLs). Keep RLS on even though it is single-user.
 
 ## 8. Environment variables
 
@@ -173,16 +175,24 @@ Exchange data is licensed. This app is for the owner's **personal use only**. Do
 
 **Phase 0: Scaffold.** Next.js + TS + Tailwind, ESLint/Prettier, Vitest, Supabase client, `.env.example`, mock provider, deploy hello-world to Vercel. Fill in the commands in section 9.
 
-**Phase 1: Chart MVP.** Provider interface, mock + Yahoo, `/api/candles`, symbol search, candlestick + volume, timeframes and range buttons, crosshair legend, IST display, session-aware time axis, lazy history, market-status badge, freshness label, Supabase auth.
+**Phase 1: Chart MVP (daily-only).** Provider interface, mock + Yahoo, `/api/candles`, symbol search, candlestick + volume, 1D/1W/1M and range buttons, crosshair legend, IST display, lazy history, market-status badge, freshness label, Google login via Supabase.
 
 **Phase 2: Indicators, drawings, layouts.** Indicator registry with the 6.2 set and tests, indicator dialog and legend, phase-2 drawing tools with persistence and undo/redo, saved layouts, chart types incl. Heikin Ashi, log/percent scales, compare symbol, split/bonus adjustment, PNG export.
 
-**Phase 3: Depth.** Multi-chart grids with sync, theme and colour presets, polish and performance work. (A real-time broker provider can be added here later behind the same interface, if wanted.)
+**Phase 3: Depth.** Intraday timeframes (1m–1h) with session-aware resampling and session-break separators, multi-chart grids with sync, theme and colour presets, polish and performance work. (A real-time broker provider can be added here later behind the same interface, if wanted.)
 
 **Phase 4: Stretch.** Renko and other chart types, remaining drawing tools, volume profile, relative strength vs NIFTY, formula indicators, mobile polish.
 
-## 12. Open questions (ask before building the dependent part)
+## 12. Decisions log
 
-1. Is intraday history needed from day one, or is daily-only fine for the MVP? (Yahoo's intraday depth is limited.)
-2. Preferred Supabase login method (magic link or Google)?
-3. Any must-have indicators or drawing tools missing from sections 5.3 and 6?
+1. Intraday history: not needed for the MVP. Daily-only first; intraday in Phase 3.
+2. Login: Google (Supabase Auth).
+3. Indicators and drawing tools: the lists in sections 5.3 and 6 are final for now.
+4. Data: delayed is fine; real-time is out of scope.
+
+Nothing is blocking. If something genuinely ambiguous comes up during a build, ask before guessing; otherwise proceed phase by phase and tick off each phase's acceptance criteria before moving on.
+
+## Commands
+`npm run dev`, `npm run build`, `npm test`, `npm run typecheck`, `npm run lint`, `npm run format`. Migrate: `npx supabase db push` (no migrations yet).
+
+@AGENTS.md
