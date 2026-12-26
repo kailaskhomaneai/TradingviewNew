@@ -1,0 +1,358 @@
+"use client";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, createChart, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp } from "lightweight-charts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DrawingsPrimitive, POINTS, TOOLS, type Drawing, type Pt, type Tool } from "@/lib/drawings/primitive";
+import { createClient } from "@/lib/supabase/client";
+import Link from "next/link";
+import Watchlist from "./Watchlist";
+import { GROUPS, ICONS, ToolButton } from "./ToolIcons";
+import { heikinAshi } from "@/lib/indicators/calc";
+import { REGISTRY } from "@/lib/indicators";
+import type { Candle, SymbolInfo, Timeframe } from "@/lib/data/provider";
+import { marketStatus, type Exchange } from "@/lib/market/sessions";
+
+const RANGES: Record<string, number> = { "1D": 1, "5D": 7, "1M": 31, "3M": 92, "6M": 183, YTD: 0, "1Y": 365, "5Y": 1826, All: 10950 };
+const START: Record<Timeframe, number> = { "1D": 2, "1W": 10, "1M": 30 };
+const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const TYPES = ["Candles", "Hollow", "Heikin Ashi", "Bars", "Line", "Area", "Baseline"] as const;
+type Inst = { uid: number; id: string; params: Record<string, number> };
+const EMOJIS = ["*", ...("⛔🚫😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😎🤩🥳😏😒😞😔😟😕😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫😶😐😑😬🙄😯😮😲🥱😴🤤😵🤐🥴🤢🤮😷👍👎👏🙌🙏💪👀🧠✅❌⚠️🔥🚀💰📈📉⭐💎🎯".match(/\p{Extended_Pictographic}\uFE0F?/gu) ?? [])];
+const compact = new Intl.NumberFormat("en-IN", { notation: "compact" });
+
+async function get<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+
+function makeSeries(chart: IChartApi, type: string, base: number): ISeriesApi<SeriesType> {
+  const hollow = { upColor: "transparent", borderUpColor: "#26a69a", wickUpColor: "#26a69a", downColor: "#ef5350", borderDownColor: "#ef5350", wickDownColor: "#ef5350" };
+  const s = type === "Bars" ? chart.addSeries(BarSeries, {}) : type === "Line" ? chart.addSeries(LineSeries, { color: "#2962ff" })
+    : type === "Area" ? chart.addSeries(AreaSeries, { lineColor: "#2962ff" }) : type === "Baseline" ? chart.addSeries(BaselineSeries, { baseValue: { type: "price", price: base } })
+    : type === "Hollow" ? chart.addSeries(CandlestickSeries, hollow) : chart.addSeries(CandlestickSeries, {});
+  return s as ISeriesApi<SeriesType>;
+}
+
+export default function Chart({ symbol }: { symbol: string }) {
+  // Browser-only preferences are loaded after hydration to keep SSR deterministic.
+  const [tf, setTf] = useState<Timeframe>("1D");
+  const [years, setYears] = useState(() => START[tf]);
+  const [hover, setHover] = useState<number>();
+  const [q, setQ] = useState("");
+  const [term, setTerm] = useState("");
+  const [scale, setScale] = useState(0); // 0 normal, 1 log, 2 percent, 3 indexed to 100
+  const [type, setType] = useState<(typeof TYPES)[number]>("Candles");
+  const [insts, setInsts] = useState<Inst[]>([]);
+  const [panel, setPanel] = useState(false);
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [watch, setWatch] = useState(true); // open by default, remembered after hydration
+  const [hide, setHide] = useState(false);
+  const [theme, setTheme] = useState("dark");
+  const [emojis, setEmojis] = useState(false);
+  const emojiRef = useRef("🙂");
+  const [note, setNote] = useState("");
+  const toolRef = useRef<Tool | null>(null);
+  const pend = useRef<Pt[]>([]);
+  const nextUid = useRef(1);
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const api = useRef<{ chart: IChartApi; price: ISeriesApi<SeriesType>; volume: ISeriesApi<"Histogram">; kind: string; prim: DrawingsPrimitive }>(null);
+  const loadMore = useRef(() => {});
+  const pending = useRef<string>(null);
+  const pendingDrawings = useRef(new Map<string, Promise<string | null>>());
+  const shown = useRef("");
+  const symbolRef = useRef(symbol);
+  const exchange = symbol.split(":")[0] as Exchange;
+  const status = marketStatus(new Date(), exchange);
+
+  const { data, error, isFetching, isPlaceholderData } = useQuery({
+    queryKey: ["candles", symbol, tf, years],
+    queryFn: () => {
+      const to = (Math.floor(Date.now() / 86400000) + 1) * 86400;
+      return get<{ candles: Candle[]; asOf: number; provider: string }>(
+        `/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&from=${to - years * 365 * 86400}&to=${to}`);
+    },
+    placeholderData: keepPreviousData,
+    refetchInterval: status === "Open" ? 180_000 : false,
+    retry: 1,
+  });
+  const results = useQuery({ queryKey: ["search", term], queryFn: () => get<SymbolInfo[]>(`/api/symbols/search?q=${encodeURIComponent(term)}`), enabled: !!term });
+  const candles = useMemo(() => data?.candles ?? [], [data]);
+  const values = useMemo(() => insts.map((n) => REGISTRY[n.id].compute(candles, n.params)), [candles, insts]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedTf = params.get("tf");
+    if (requestedTf === "1W" || requestedTf === "1M") setTf(requestedTf);
+    setWatch(localStorage.getItem("watch") !== "0");
+    setTheme(localStorage.getItem("theme") ?? "dark");
+  }, []);
+
+  useEffect(() => { const t = setTimeout(() => setTerm(q), 200); return () => clearTimeout(t); }, [q]);
+
+  useEffect(() => {
+    const chart = createChart(box.current!, { autoSize: true, crosshair: { mode: 0 }, timeScale: { rightOffset: 6 },
+      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.22 } },
+      layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
+      grid: { vertLines: { color: "#1f2430" }, horzLines: { color: "#1f2430" } } });
+    const price = chart.addSeries(CandlestickSeries, {});
+    const volume = chart.addSeries(HistogramSeries, { priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+    volume.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    const prim = new DrawingsPrimitive();
+    price.attachPrimitive(prim);
+    const at = (p: { time?: unknown; point?: { x: number; y: number } }): Pt | undefined => {
+      const y = p.point && api.current ? api.current.price.coordinateToPrice(p.point.y) : null;
+      return p.time !== undefined && y !== null ? { time: p.time as number, price: y } : undefined;
+    };
+    chart.subscribeCrosshairMove((p) => {
+      setHover(p.time as number | undefined);
+      const t = toolRef.current, pt = at(p);
+      if (t && pt && pend.current.length) prim.preview = { id: "preview", type: t, points: [...pend.current, pt] };
+      else prim.preview = undefined;
+      prim.update();
+    });
+    chart.subscribeClick((p) => {
+      const t = toolRef.current, pt = at(p);
+      if (!t || !pt) return;
+      pend.current.push(pt);
+      if (pend.current.length < POINTS[t]) return;
+      const points = pend.current;
+      pend.current = []; prim.preview = undefined; toolRef.current = null; setTool(null);
+      let text: string | undefined;
+      if (t === "text") { text = prompt("Label text")?.trim(); if (!text) return; }
+      if (t === "emoji") text = emojiRef.current;
+      const [exchange, ticker] = symbolRef.current.split(":");
+      const local: Drawing = { id: crypto.randomUUID(), type: t, points, text };
+      prim.drawings.push(local); prim.update();
+      if (t === "measure") return; // measurements are not saved
+      const save = createClient().from("drawings").insert({ exchange, ticker, type: t, points, style: { text } }).select("id").single().then(({ data, error }) => {
+        if (error || !data) { setNote("Could not save the drawing"); return null; }
+        local.id = data.id;
+        return data.id;
+      });
+      const temporaryId = local.id;
+      pendingDrawings.current.set(temporaryId, save);
+      void save.then(() => pendingDrawings.current.delete(temporaryId));
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 10) loadMore.current(); });
+    api.current = { chart, price: price as ISeriesApi<SeriesType>, volume, kind: "Candles", prim };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "/") { e.preventDefault(); input.current?.focus(); } };
+    addEventListener("keydown", onKey);
+    return () => { removeEventListener("keydown", onKey); chart.remove(); api.current = null; };
+  }, []);
+
+  useEffect(() => { loadMore.current = () => { if (!isFetching && !error && years < 30) setYears(Math.min(30, years + 3)); }; }, [isFetching, error, years]);
+
+  const applyRange = useCallback((label: string, list: Candle[]) => {
+    const last = list.at(-1);
+    if (!last) return;
+    const cutoff = label === "YTD" ? Date.UTC(new Date(last.time * 1000).getUTCFullYear(), 0, 1) / 1000 : last.time - (RANGES[label] - 1) * 86400;
+    const i = list.findIndex((c) => c.time >= cutoff);
+    api.current?.chart.timeScale().setVisibleLogicalRange({ from: i - 0.5, to: list.length - 0.5 });
+  }, []);
+
+  useEffect(() => {
+    if (!api.current || !data) return;
+    const a = api.current;
+    const { chart, volume } = a;
+    const list = data.candles;
+    if (a.kind !== type) {
+      chart.removeSeries(a.price);
+      a.price = makeSeries(chart, type, list[0]?.close ?? 0);
+      a.kind = type;
+      a.price.attachPrimitive(a.prim);
+    }
+    a.prim.times = data.candles.map((c) => c.time);
+    a.prim.update();
+    const src = type === "Heikin Ashi" ? heikinAshi(list) : list;
+    const rows = ["Line", "Area", "Baseline"].includes(type) ? src.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })) : src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
+    a.price.setData(rows as never); // row shape depends on the series type chosen above
+    volume.setData(list.map((c) => ({ time: c.time as UTCTimestamp, value: c.volume, color: c.close >= c.open ? "#26a69a66" : "#ef535066" })));
+    if (isPlaceholderData) return;
+    if (shown.current !== tf) {
+      shown.current = tf;
+      chart.priceScale("right").applyOptions({ autoScale: true });
+      chart.timeScale().setVisibleLogicalRange({ from: list.length - 150, to: list.length });
+    }
+    if (pending.current) { applyRange(pending.current, list); pending.current = null; }
+  }, [data, isPlaceholderData, tf, applyRange, type]);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const made: ISeriesApi<SeriesType>[] = [];
+    let pane = 0;
+    insts.forEach((n, k) => {
+      const def = REGISTRY[n.id];
+      if (def.placement === "pane") pane++;
+      def.outputs.forEach((o, j) => {
+        const base = { color: o.color, lastValueVisible: false, priceLineVisible: false };
+        const s = (o.style === "histogram" ? a.chart.addSeries(HistogramSeries, base, pane) : a.chart.addSeries(LineSeries, { ...base, lineWidth: 1 }, pane)) as ISeriesApi<SeriesType>;
+        s.setData(candles.map((c, i) => { const v = values[k][j][i]; return v === undefined ? { time: c.time as UTCTimestamp } : { time: c.time as UTCTimestamp, value: v }; }) as never);
+        if (j === 0) def.levels?.forEach((price) => s.createPriceLine({ price, color: "#555", lineStyle: 2, axisLabelVisible: false }));
+        made.push(s);
+      });
+    });
+    if (pane > 0) a.chart.panes()[0]?.setStretchFactor(3);
+    return () => made.forEach((s) => { try { a.chart.removeSeries(s); } catch { /* chart already disposed */ } });
+  }, [candles, insts, values]);
+
+  useEffect(() => {
+    symbolRef.current = symbol;
+    const [exchange, ticker] = symbol.split(":");
+    createClient().from("drawings").select("id,type,points,style").eq("exchange", exchange).eq("ticker", ticker).order("created_at").then(({ data }) => {
+      if (!api.current) return;
+      api.current.prim.drawings = ((data ?? []) as (Drawing & { style?: { text?: string } })[]).map((d) => ({ ...d, text: d.style?.text }));
+      api.current.prim.update();
+    });
+  }, [symbol]);
+
+  useEffect(() => { if (api.current) { api.current.prim.hidden = hide; api.current.prim.update(); } }, [hide]);
+
+  const pickTool = (t: Tool | null) => { toolRef.current = t; pend.current = []; if (api.current) api.current.prim.preview = undefined; setTool(t); };
+  const undo = useCallback(() => {
+    const prim = api.current?.prim, last = prim?.drawings.pop();
+    if (!prim || !last) return;
+    prim.update();
+    const pendingSave = pendingDrawings.current.get(last.id);
+    void (async () => {
+      const persistedId = pendingSave ? await pendingSave : last.id;
+      pendingDrawings.current.delete(last.id);
+      if (persistedId) await createClient().from("drawings").delete().eq("id", persistedId);
+    })();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.key === "Escape") pickTool(null);
+      if (e.key === "Delete") undo();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [undo]);
+
+  const shot = () => {
+    api.current?.chart.takeScreenshot().toBlob((b) => {
+      if (!b) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(b);
+      link.download = `${symbol.replace(":", "-")}.png`;
+      link.click();
+    });
+  };
+
+  useEffect(() => { api.current?.chart.priceScale("right").applyOptions({ mode: scale, autoScale: true }); }, [scale]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("theme", theme);
+    const light = theme === "light", grid = light ? "#e0e3eb" : "#1f2430";
+    api.current?.chart.applyOptions({ layout: { background: { color: light ? "#ffffff" : "#131722" }, textColor: light ? "#131722" : "#d1d4dc" }, grid: { vertLines: { color: grid }, horzLines: { color: grid } } });
+  }, [theme]);
+
+  const pickTf = (t: Timeframe) => { setTf(t); setYears(START[t]); history.replaceState(null, "", `?tf=${t}`); };
+  const pickRange = (label: string) => {
+    const need = label === "All" ? 30 : label === "5Y" ? 6 : 2;
+    if (need > years) { pending.current = label; setYears(need); } else applyRange(label, candles);
+  };
+
+  let i = candles.findIndex((c) => c.time === hover);
+  if (i < 0) i = candles.length - 1;
+  const bar = candles[i];
+  const change = bar && i > 0 ? bar.close - candles[i - 1].close : 0;
+  const btn = "rounded px-2 py-1 hover:bg-[var(--hover)]";
+
+  return (
+    <main className="flex h-dvh flex-col gap-2 p-2 text-sm">
+      <header className="flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search symbol ( / )" aria-label="Search symbol" className="rounded border border-[var(--line)] bg-transparent px-2 py-1" />
+          {q && (
+            <ul className="absolute z-10 w-72 rounded border border-[var(--line)] bg-[var(--panel)]">
+              {results.data?.map((s) => (
+                <li key={s.exchange + s.ticker}><Link className="block px-2 py-1 hover:bg-[var(--hover)]" href={`/chart/${s.exchange}:${encodeURIComponent(s.ticker)}?tf=${tf}`}>{s.ticker} <span className="opacity-60">{s.name} · {s.exchange}</span></Link></li>
+              ))}
+              {results.data?.length === 0 && <li className="px-2 py-1">No matching symbol</li>}
+            </ul>
+          )}
+        </div>
+        <strong>{symbol}</strong>
+        {(["1D", "1W", "1M"] as const).map((t) => <button key={t} aria-pressed={t === tf} onClick={() => pickTf(t)} className={`${btn} ${t === tf ? "bg-blue-600" : ""}`}>{t}</button>)}
+        <select aria-label="Chart type" value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])} className="rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1">
+          {TYPES.map((t) => <option key={t}>{t}</option>)}
+        </select>
+        <button aria-pressed={panel} onClick={() => setPanel(!panel)} className={`${btn} ${panel ? "bg-blue-600" : ""}`}>Indicators</button>
+        <button title="Switch light / dark theme" aria-label="Switch light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={btn}>{theme === "dark" ? "☀" : "☾"}</button>
+        <button onClick={shot} className={btn}>PNG</button>
+        <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-blue-600" : ""}`}>Watchlist</button>
+        <span className="ml-auto">{exchange} {status}</span>
+        {data && <span className="opacity-70">{data.provider === "mock" ? "Mock data" : "Delayed"}, as of {new Date(data.asOf).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>}
+      </header>
+      {(tool || note) && <p>{tool && <span className="opacity-70">{TOOLS[tool].name}: click {POINTS[tool]} point{POINTS[tool] > 1 ? "s" : ""} on the chart (Esc cancels)</span>}{note && <span role="alert" className="text-red-400"> {note}</span>}</p>}
+      {panel && (
+        <section className="rounded border border-[var(--line)] bg-[var(--panel)] p-2">
+          <div className="flex flex-wrap gap-1">
+            {Object.values(REGISTRY).map((d) => (
+              <button key={d.id} className={btn} onClick={() => setInsts([...insts, { uid: nextUid.current++, id: d.id, params: Object.fromEntries(d.params.map((p) => [p.key, p.default])) }])}>+ {d.name}</button>
+            ))}
+          </div>
+          {insts.map((n) => (
+            <div key={n.uid} className="mt-1 flex flex-wrap items-center gap-2">
+              <strong>{REGISTRY[n.id].name}</strong>
+              {REGISTRY[n.id].params.map((p) => (
+                <label key={p.key} className="flex items-center gap-1">{p.label}
+                  <input type="number" min={p.min} max={p.max} step={p.step} defaultValue={n.params[p.key]} className="w-16 rounded border border-[var(--line)] bg-transparent px-1"
+                    onChange={(e) => { const v = e.target.valueAsNumber; if (v >= p.min && v <= p.max) setInsts(insts.map((m) => (m.uid === n.uid ? { ...m, params: { ...m.params, [p.key]: v } } : m))); }} />
+                </label>
+              ))}
+              <button onClick={() => setInsts(insts.filter((m) => m.uid !== n.uid))} className={btn}>Remove</button>
+            </div>
+          ))}
+        </section>
+      )}
+      {error && <p role="alert" className="text-red-400">{error.message}</p>}
+      {data && !candles.length && <p>No data for this range.</p>}
+      {bar && (
+        <p>O {inr.format(bar.open)} H {inr.format(bar.high)} L {inr.format(bar.low)} C {inr.format(bar.close)}{" "}
+          <span className={change < 0 ? "text-red-400" : "text-teal-400"}>{inr.format(change)} ({(i > 0 ? (change / candles[i - 1].close) * 100 : 0).toFixed(2)}%)</span>
+          {bar.volume > 0 && ` Vol ${compact.format(bar.volume)}`}</p>
+      )}
+      {insts.length > 0 && (
+        <p className="flex flex-wrap gap-3">
+          {insts.map((n, k) => (
+            <span key={n.uid}>{REGISTRY[n.id].name}({Object.values(n.params).join(",")}){values[k].map((r, j) => (
+              <span key={j} style={{ color: REGISTRY[n.id].outputs[j].color }}> {r[i] === undefined ? "–" : inr.format(r[i] as number)}</span>
+            ))}</span>
+          ))}
+        </p>
+      )}
+      <div className="flex min-h-0 flex-1 gap-2">
+        <nav aria-label="Drawing tools" className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-[var(--line)] pr-1">
+          <ToolButton label="Cursor" icon={ICONS.cursor} on={!tool} onClick={() => pickTool(null)} />
+          {GROUPS.map((g) => (
+            <div key={g[0]} className="flex w-full flex-col items-center gap-0.5">
+              <hr className="my-1 w-8 border-[var(--line)]" />
+              {g.map((t) => <ToolButton key={t} label={TOOLS[t].name} icon={ICONS[t]} on={tool === t} onClick={() => (t === "emoji" ? setEmojis(!emojis) : pickTool(tool === t ? null : t))} />)}
+            </div>
+          ))}
+          <hr className="my-1 w-8 border-[var(--line)]" />
+          <ToolButton label={hide ? "Show drawings" : "Hide drawings"} icon={hide ? ICONS.eyeoff : ICONS.eye} on={hide} onClick={() => setHide(!hide)} />
+          <ToolButton label="Delete last drawing (Del)" icon={ICONS.trash} on={false} onClick={undo} />
+        </nav>
+        {emojis && (
+          <div role="dialog" aria-label="Pick an emoji" className="fixed left-16 top-40 z-30 grid w-80 grid-cols-8 gap-1 rounded border border-[var(--line)] bg-[var(--panel)] p-2 text-xl">
+            {EMOJIS.map((e) => <button key={e} onClick={() => { emojiRef.current = e; setEmojis(false); pickTool("emoji"); }} className="rounded hover:bg-[var(--hover)]">{e}</button>)}
+          </div>
+        )}
+        <div ref={box} className="min-h-0 min-w-0 flex-1" />
+        {watch && <Watchlist symbol={symbol} tf={tf} />}
+      </div>
+      <footer className="flex flex-wrap gap-1">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
+        <button onClick={() => api.current?.chart.priceScale("right").applyOptions({ autoScale: true })} className={`${btn} ml-auto`}>Auto fit</button>
+        <select aria-label="Price scale" value={scale} onChange={(e) => setScale(Number(e.target.value))} className="rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1"><option value={0}>Normal</option><option value={1}>Log</option><option value={2}>Percent</option><option value={3}>Indexed to 100</option></select>
+      </footer>
+    </main>
+  );
+}
