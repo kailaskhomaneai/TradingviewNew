@@ -17,7 +17,7 @@ const START: Record<Timeframe, number> = { "1D": 2, "1W": 10, "1M": 30 };
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TYPES = ["Candles", "Hollow", "Heikin Ashi", "Bars", "Line", "Area", "Baseline"] as const;
 type Inst = { uid: number; id: string; params: Record<string, number> };
-const EMOJIS = ["*", ...("⛔🚫😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😎🤩🥳😏😒😞😔😟😕😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫😶😐😑😬🙄😯😮😲🥱😴🤤😵🤐🥴🤢🤮😷👍👎👏🙌🙏💪👀🧠✅❌⚠️🔥🚀💰📈📉⭐💎🎯".match(/\p{Extended_Pictographic}\uFE0F?/gu) ?? [])];
+const EMOJIS = ["*", "⛔", "🚫", ...("😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😎🤩🥳😏😒😞😔😟😕😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫😶😐😑😬🙄😯😮😲🥱😴🤤😵🤐🥴🤢🤮😷👍👎👏🙌🙏💪👀🧠✅❌⚠️🔥🚀💰📈📉⭐💎🎯".match(/\p{Extended_Pictographic}\uFE0F?/gu) ?? [])];
 const compact = new Intl.NumberFormat("en-IN", { notation: "compact" });
 
 async function get<T>(url: string): Promise<T> {
