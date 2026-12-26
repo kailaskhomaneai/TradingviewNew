@@ -62,9 +62,16 @@ export class MockMarketDataProvider implements MarketDataProvider {
       const buckets = new Map<string, Candle[]>();
       for (const candle of candles) {
         const date = new Date(candle.time * 1000);
-        const key = params.timeframe === "1M"
-          ? `${date.getUTCFullYear()}-${date.getUTCMonth()}`
-          : `${date.getUTCFullYear()}-${Math.floor((date.getUTCDate() - 1) / 7)}-${date.getUTCMonth()}`;
+        if (params.timeframe === "1M") {
+          const key = `${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+          buckets.set(key, [...(buckets.get(key) ?? []), candle]);
+        } else {
+          const monday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+          const weekday = monday.getUTCDay() || 7;
+          monday.setUTCDate(monday.getUTCDate() - weekday + 1);
+          const key = monday.toISOString().slice(0, 10);
+          buckets.set(key, [...(buckets.get(key) ?? []), candle]);
+        }
         buckets.set(key, [...(buckets.get(key) ?? []), candle]);
       }
       return [...buckets.values()].map((items) => ({
