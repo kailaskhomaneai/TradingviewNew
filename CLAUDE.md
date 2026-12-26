@@ -1,188 +1,116 @@
-# CLAUDE.md — TradingviewNew (Charting)
+# CLAUDE.md — TradingviewNew
 
-A personal, single-user, TradingView-style **charting** web app for **Indian equities (NSE/BSE)**. This spec covers charting only: chart types, drawing tools, indicators, layouts, and the minimum data plumbing to feed them. **Delayed market data is acceptable for now.**
+## Build status and commands
 
-Build in phases (section 11). Finish and verify each phase before starting the next.
+The project uses Next.js App Router, strict TypeScript, Tailwind CSS, Lightweight Charts v5, Zustand, TanStack Query, Supabase, and Vitest.
 
-## 1. Scope
+Commands:
+- `npm run dev` — local development
+- `npm run build` — production build
+- `npm run start` — production server
+- `npm run lint` — ESLint
+- `npm run typecheck` — TypeScript
+- `npm test` — Vitest
+- `npm run format` / `npm run format:check` — Prettier
 
-**In scope:** chart rendering, timeframes, indicators, drawing tools, saved chart layouts, symbol search, delayed NSE/BSE data, correct IST/session handling.
+Phase 0 scaffold files are on branch `feat/phase-0-scaffold`. The app currently has a home page, a placeholder chart route, Supabase client helpers, and a deterministic mock provider. The chart UI and market-data API are not implemented yet.
 
-**Out of scope (do not build unless asked):** watchlists, alerts, screeners, backtesting, order placement, social features, scripting language, real-time/broker feeds, option chains. Keep the data layer swappable so a real-time provider can be added later without touching the chart code.
+## Safety and integration rules
 
-## 2. Tech stack
+- Do not commit secrets. Only `.env.example` may be committed among env files.
+- Never expose `SUPABASE_SERVICE_ROLE_KEY` to client code.
+- Preserve existing Supabase tables and data, including existing drawings and watchlist-related tables. Do not drop or rename tables.
+- Add schema changes only through numbered SQL migrations with RLS and explicit ownership policies.
+- Treat market data as delayed and unofficial where sourced from Yahoo. Display freshness clearly.
+- Do not deploy to production until build, typecheck, lint, and tests pass and the project is correctly linked to this repository.
+- Make focused changes on feature branches and use pull requests for review.
 
-| Layer | Choice |
-|---|---|
-| Framework | Next.js (App Router) + TypeScript, `strict: true` |
-| Styling | Tailwind CSS, dark theme default, light theme supported |
-| Charts | `lightweight-charts` v5 (use v5 panes for oscillators; drawings via custom primitives) |
-| State | Zustand (chart/UI state), TanStack Query (server data) |
-| Backend | Next.js Route Handlers; all data-provider calls server-side only |
-| Persistence | Supabase (Postgres + Auth + RLS) for layouts, indicators, drawings |
-| Hosting | Vercel |
-| Tests | Vitest (indicators, resampling, adjustment, sessions); a few Playwright smoke tests |
+## Product specification
 
-Check current `lightweight-charts` docs before coding. v5 differs from v4 (series are created with `chart.addSeries(CandlestickSeries, opts)`, panes are first-class). Do not write v4-style code from memory.
+A personal, single-user, TradingView-style charting web app for Indian equities (NSE/BSE). Scope is charting only: chart rendering, timeframes, indicators, drawings, saved chart layouts, symbol search, delayed market data, and IST/session handling.
 
-## 3. Repo layout
+### Decisions
+- MVP is daily-only: `1D`, `1W`, `1M`. Intraday comes in Phase 3.
+- Google OAuth through Supabase Auth.
+- Delayed market data is acceptable.
+- Do not add features outside the explicitly listed indicator and drawing sets without asking.
+- Out of scope unless requested: watchlists, alerts, screeners, backtesting, order placement, social features, scripting, real-time/broker feeds, and option chains.
 
-```
-src/
-  app/
-    (app)/chart/[symbol]/page.tsx
-    api/candles/route.ts            # GET OHLCV
-    api/symbols/search/route.ts     # GET symbol search
-  components/chart/                 # ChartContainer, TopBar, Legend, DrawingToolbar, IndicatorDialog, StyleToolbar
-  lib/
-    data/
-      provider.ts                   # MarketDataProvider interface
-      providers/mock.ts, yahoo.ts
-      cache.ts
-      adjust.ts                     # split/bonus adjustment
-      resample.ts                   # session-aware timeframe resampling
-    indicators/                     # one pure function per indicator + index.ts registry
-    drawings/                       # one primitive per drawing tool
-    market/sessions.ts, symbols.ts, format.ts
-    supabase/
-  store/
-supabase/migrations/
-```
+### Stack and architecture
+- Next.js App Router + TypeScript strict mode.
+- Tailwind CSS, dark theme default, light theme supported.
+- Lightweight Charts v5; verify v5 APIs before implementation.
+- Zustand for chart/UI state; TanStack Query for server data.
+- Next.js Route Handlers; provider calls server-side only.
+- Supabase Postgres/Auth/RLS for chart layouts, indicators and drawings.
+- Vercel hosting.
+- Vitest for pure logic; Playwright smoke tests.
 
-Indicator math, resampling, adjustment and session logic are **pure functions with unit tests**: no React, no network.
-
-## 4. Data (delayed, swappable)
-
-### 4.1 Provider interface
+### Data model
 ```ts
 interface MarketDataProvider {
   name: string;
   searchSymbols(query: string): Promise<SymbolInfo[]>;
-  getCandles(p: { symbol: string; exchange: 'NSE' | 'BSE'; timeframe: Timeframe; from: number; to: number }): Promise<Candle[]>;
+  getCandles(p: {
+    symbol: string;
+    exchange: 'NSE' | 'BSE';
+    timeframe: Timeframe;
+    from: number;
+    to: number;
+  }): Promise<Candle[]>;
 }
-type Candle = { time: number /* unix seconds, UTC */; open: number; high: number; low: number; close: number; volume: number };
-```
-- Implement two providers now: **mock** (deterministic synthetic candles, for tests and offline dev) and **yahoo** (unofficial, delayed; NSE = `.NS`, BSE = `.BO`, indices like `^NSEI`, `^BSESN`, `^NSEBANK`). Select with `MARKET_DATA_PROVIDER=mock|yahoo`.
-- Yahoo is unofficial: it can rate-limit, change format, or limit intraday history depth. Wrap it defensively, validate responses with Zod, and show clear UI errors. Do not assume it will stay stable.
-- Server-side cache: closed-day candles are immutable (cache long); the current day's candle uses a short TTL. Dedupe concurrent identical requests.
-- Always show a freshness label on the chart: "Delayed" plus "As of <IST time>". Never let stale data look live.
-- Refresh the last bar by polling `/api/candles` (start at ~30–60s during market hours, pause when the tab is hidden or the market is closed). Update the last bar in place; roll a new bar when the bucket changes.
-
-### 4.2 Symbols
-- Format in the app: `EXCHANGE:TICKER` (`NSE:RELIANCE`, `BSE:500325`, `NSE:NIFTY 50`). URL is the source of truth: `/chart/NSE:RELIANCE?tf=1D`.
-- Start with a static JSON symbol list (NSE EQ stocks + main indices + BSE equivalents) generated from the exchanges' public instrument files, with a mapping to the provider ticker. Fields: ticker, name, ISIN, exchange, tick size, is_index.
-- Search: debounced, fuzzy on ticker and company name, exchange badge, `/` focuses the box.
-- Indices have no volume: hide the volume pane gracefully.
-
-### 4.3 Time and sessions (India)
-- Store and transfer **UTC unix seconds**; display in **Asia/Kolkata (IST)** regardless of browser timezone.
-- Regular session **09:15–15:30 IST, Mon–Fri**. Keep the hours as constants in `sessions.ts`; verify against current exchange notices.
-- Holidays: a small editable JSON/table (date, exchange, description), seeded from the exchange's published list; never hardcode dates in logic. Used for the market-status badge and for weekly/monthly bucketing.
-- Intraday charts must not show overnight/weekend gaps; rely on the index-based time scale and draw a subtle session-break separator.
-- Market status badge: Open / Pre-open / Closed, with next open time.
-
-### 4.4 Prices and formatting
-- ₹ with 2 decimals; per-symbol tick size drives price-scale precision.
-- Number format setting: Indian grouping and lakh/crore (`1,00,000`, `1.2 Cr`) or K/M/B. Default Indian.
-- **Adjust for splits/bonus** toggle (default on). Use adjusted data from the provider when it has it; otherwise apply `adjust.ts` using a small `corporate_actions` list (ex-date, type, ratio). Unit-test with a real split and a real bonus.
-
-### 4.5 Timeframes
-`1m, 5m, 15m, 30m, 1h, 1D, 1W, 1M`. Available intraday depth depends on the provider. Resample higher timeframes from finer data with **session-aware** buckets (an NSE 1h bar starts 09:15; weekly bars end on the last trading day). Unit-test the resampler, including holiday weeks. If a timeframe or range isn't available, say so in the UI rather than showing an empty chart.
-
-## 5. Chart features
-
-### 5.1 Core
-- Chart types: Candlestick, Hollow candles, Bars (OHLC), Line, Area, Baseline, **Heikin Ashi**. (Renko/Kagi/P&F are phase 4.)
-- Configurable up/down colours; default green/red; colour-blind-friendly preset.
-- Crosshair + legend showing OHLC, change, change %, volume, following the cursor and resting on the latest bar.
-- Price scale modes: Normal, Log, Percentage, Indexed-to-100; auto-scale toggle; last-price label.
-- Volume histogram pane, coloured by bar direction, toggleable.
-- Timeframe selector and range shortcuts (1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, All).
-- Lazy-load older history when scrolling left (`subscribeVisibleLogicalRangeChange`) without a viewport jump.
-- Compare/overlay: add extra symbols as lines, optionally on a shared percent scale.
-- Export chart as PNG.
-- Shortcuts: arrows pan, `+`/`-` zoom, `Esc` cancel tool, `Delete` remove selected drawing, `/` focus search.
-- Layout: laptop first, usable on tablet, functional on mobile (collapsible toolbars).
-
-### 5.2 Layouts and persistence
-- Per-user saved layouts: chart type, theme, price scale mode, indicator instances and settings, default timeframe. Autosave (debounced) plus "Save layout as…" and "Load layout".
-- Drawings persist per user per symbol and reload with the chart.
-- Phase 3 adds multi-chart grids (1x2, 2x2) with optional crosshair/time-range sync and per-pane symbol and timeframe.
-
-### 5.3 Drawing tools
-Implement as lightweight-charts **custom primitives** attached to the series. Store points as (time, price), not pixels, so drawings survive zoom, pan and timeframe changes.
-
-- Phase 2: Trend line, Ray, Horizontal line, Vertical line, Rectangle, Parallel channel, Fib retracement, Text label, Measure tool (Δ₹, Δ%, bars, time).
-- Phase 4: Fib extension, Pitchfork, Ellipse, Arrow, Brush, Long/Short position tool.
-
-Every tool: click-to-place with live preview, select, drag handles to edit, drag body to move, style (colour, width, dash, extend left/right, labels), lock, hide, delete, undo/redo (≥50 steps), magnet mode (snap to OHLC). Left-side toolbar plus a floating style toolbar for the selection.
-
-## 6. Indicators
-
-### 6.1 Architecture
-- Each indicator is a **pure function** `(candles, params) => IndicatorResult` in `lib/indicators/<name>.ts`, registered in `index.ts` with: id, name, default params, param schema (type/min/max/step), placement (`overlay` | `pane`), output series (name, style line/histogram/area, default colour), and fixed levels (e.g. RSI 30/70).
-- The settings dialog is **generated from the param schema**: adding an indicator needs no new UI code.
-- Compute client-side from loaded candles; update only the last value on live updates where practical. Before the warm-up period ends, emit whitespace (`undefined`), never `0`.
-- Multiple instances of one indicator with different params (EMA 20 and EMA 50). Per instance: show/hide, edit, remove, reorder, colour/width, live value in the legend.
-- Every indicator gets a Vitest test against hand-verified values. Use the standard definitions (Wilder smoothing for RSI/ATR/ADX, not plain EMA).
-
-### 6.2 Phase 2 set
-**Overlays:** SMA, EMA, WMA, VWAP (session-anchored, resets daily on intraday), Bollinger Bands, Supertrend, Parabolic SAR, Ichimoku Cloud, Donchian Channels, Keltner Channels, Pivot Points (classic/Fibonacci).
-**Panes:** RSI, MACD, Stochastic, Stochastic RSI, ADX (+DI/−DI), ATR, CCI, Williams %R, ROC, MFI, OBV, Volume SMA, Aroon.
-
-### 6.3 Later
-Volume Profile (visible range), Anchored VWAP, relative strength vs NIFTY 50, MA ribbons, simple user-defined formula indicators.
-
-## 7. Supabase schema (charting only)
-
-Numbered SQL migrations. **RLS on every table**, policies `auth.uid() = user_id`.
-
-```sql
-profiles(user_id pk, display_name, settings jsonb)          -- theme, number format, default timeframe, adjust toggle
-chart_layouts(id, user_id, name, is_default, config jsonb)  -- chart type, scales, indicator instances, grid
-drawings(id, user_id, exchange, ticker, layout_id nullable, type, points jsonb, style jsonb, locked, hidden)
-```
-Index `(user_id, exchange, ticker)` on `drawings`. Auth: Supabase Auth (magic link or Google). Keep RLS on even though it is single-user.
-
-## 8. Environment variables
-
-Document in `.env.example` (never commit real values; never prefix secrets with `NEXT_PUBLIC_`; never log tokens):
-```
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=      # server only
-MARKET_DATA_PROVIDER=mock       # mock | yahoo
+type Candle = {
+  time: number; // UTC Unix seconds
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
 ```
 
-## 9. Engineering conventions
+Implement deterministic mock data and a defensive, delayed Yahoo provider. Yahoo symbols use `.NS` for NSE and `.BO` for BSE; indices include `^NSEI` and `^BSESN`. Validate provider responses and show clear errors. Use server-side caching and deduplicate identical concurrent requests.
 
-- TypeScript strict; no `any` without a comment. Validate API inputs and provider responses with Zod.
-- Server Components by default; the chart is a client component loaded with `dynamic(..., { ssr: false })`.
-- Chart lifecycle: create once, update imperatively, clean up on unmount (`chart.remove()`, unsubscribe handlers, disconnect `ResizeObserver`). Never recreate the chart on each state change.
-- Performance: first paint under ~2s on broadband; smooth pan/zoom with 5,000+ bars and 5 indicators.
-- Every provider failure is shown as a readable message (rate limited, symbol not found, no data for range). No silent blank charts.
-- Small, focused conventional commits (`feat:`, `fix:`, `test:`, `chore:`). Do not commit `.env*` other than `.env.example`.
-- Before finishing a task run `tsc --noEmit`, lint and unit tests; fix failures, don't skip them.
-- Once scaffolded, add the real dev/build/test/lint/migrate commands to this file and keep it current.
+### Symbols, sessions and formatting
+- App symbols: `NSE:RELIANCE`, `BSE:500325`, `NSE:NIFTY 50`; URL is source of truth.
+- Start with a static symbol list; fuzzy search ticker and company name.
+- Store UTC Unix seconds; display Asia/Kolkata regardless of browser timezone.
+- Regular NSE/BSE session constants: 09:15–15:30 IST, weekdays; keep holidays in editable data, not hardcoded logic.
+- Market status: Open / Pre-open / Closed with next open.
+- ₹ with two decimals; Indian number grouping by default.
+- Split/bonus adjustment toggle default on.
 
-## 10. Data and legal note
+### Phase 1 chart MVP
+- Candlestick + volume, crosshair legend, OHLC/change/change%, last-price label.
+- Timeframes 1D/1W/1M and range shortcuts.
+- IST labels, delayed/as-of freshness, market-status badge.
+- Symbol search and lazy-load older candles.
+- Google login via Supabase.
+- Hide volume for indices.
 
-Exchange data is licensed. This app is for the owner's **personal use only**. Do not expose it publicly with exchange data or redistribute it. Check the terms of any provider before relying on it, and revisit licensing if the app is ever shared.
+### Phase 2
+Chart types: Candlestick, Hollow candles, OHLC Bars, Line, Area, Baseline, Heikin Ashi.
 
-## 11. Build phases
+Indicators:
+- Overlays: SMA, EMA, WMA, VWAP, Bollinger Bands, Supertrend, Parabolic SAR, Ichimoku Cloud, Donchian Channels, Keltner Channels, Pivot Points (classic/Fibonacci).
+- Panes: RSI, MACD, Stochastic, Stochastic RSI, ADX (+DI/-DI), ATR, CCI, Williams %R, ROC, MFI, OBV, Volume SMA, Aroon.
+- Pure functions, generated settings UI, multiple instances, warm-up values as whitespace, Wilder smoothing for RSI/ATR/ADX, unit tests for each.
 
-**Phase 0: Scaffold.** Next.js + TS + Tailwind, ESLint/Prettier, Vitest, Supabase client, `.env.example`, mock provider, deploy hello-world to Vercel. Fill in the commands in section 9.
+Drawings: Trend line, Ray, Horizontal line, Vertical line, Rectangle, Parallel channel, Fib retracement, Text label, Measure tool. Use Lightweight Charts custom primitives; store (time, price), never pixels. Support editing, handles, styles, lock/hide/delete, undo/redo (50+ steps), and magnet snap.
 
-**Phase 1: Chart MVP.** Provider interface, mock + Yahoo, `/api/candles`, symbol search, candlestick + volume, timeframes and range buttons, crosshair legend, IST display, session-aware time axis, lazy history, market-status badge, freshness label, Supabase auth.
+Layouts: per-user saved chart settings and indicators; debounced autosave; drawings per user and symbol.
 
-**Phase 2: Indicators, drawings, layouts.** Indicator registry with the 6.2 set and tests, indicator dialog and legend, phase-2 drawing tools with persistence and undo/redo, saved layouts, chart types incl. Heikin Ashi, log/percent scales, compare symbol, split/bonus adjustment, PNG export.
+### Phase 3 and 4
+Phase 3: intraday 1m/5m/15m/30m/1h, session-aware resampling and breaks, multi-chart grids and sync, theme/colour presets, performance polish.
+Phase 4: Renko/Kagi/P&F, remaining drawing tools, volume profile, relative strength vs NIFTY, formula indicators, mobile polish.
 
-**Phase 3: Depth.** Multi-chart grids with sync, theme and colour presets, polish and performance work. (A real-time broker provider can be added here later behind the same interface, if wanted.)
+### Supabase
+Required charting schema: profiles, chart_layouts, drawings. RLS on every table; policies enforce `auth.uid() = user_id`; index drawings by (user_id, exchange, ticker). Use numbered migrations. Existing database tables are valuable user data: inspect before altering, preserve them, and use additive migrations only.
 
-**Phase 4: Stretch.** Renko and other chart types, remaining drawing tools, volume profile, relative strength vs NIFTY, formula indicators, mobile polish.
-
-## 12. Open questions (ask before building the dependent part)
-
-1. Is intraday history needed from day one, or is daily-only fine for the MVP? (Yahoo's intraday depth is limited.)
-2. Preferred Supabase login method (magic link or Google)?
-3. Any must-have indicators or drawing tools missing from sections 5.3 and 6?
+### Engineering
+- Zod validation for API input/provider responses.
+- Server Components by default; chart is client-only and dynamically imported with SSR disabled.
+- Create chart once; update imperatively; clean up subscriptions, observers and chart instance.
+- No silent blank charts; readable provider errors.
+- Before finishing, run typecheck, lint, unit tests and production build; fix failures.
+- Small conventional commits. Personal-use data only; do not redistribute exchange data.
