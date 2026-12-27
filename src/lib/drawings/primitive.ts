@@ -1,8 +1,8 @@
 import type { ISeriesPrimitive, SeriesAttachedParameter, Time } from "lightweight-charts";
 
-export type Tool = "trend" | "ray" | "extline" | "hline" | "hray" | "vline" | "rect" | "channel" | "fib" | "arrow" | "text" | "measure" | "prange" | "emoji" | "info" | "cross" | "circle" | "triangle";
+export type Tool = "trend" | "ray" | "extline" | "hline" | "hray" | "vline" | "rect" | "channel" | "fib" | "arrow" | "text" | "measure" | "prange" | "emoji" | "info" | "cross" | "circle" | "triangle" | "angle" | "pitchfork" | "flat" | "ellipse" | "brush" | "path" | "callout" | "plabel" | "note";
 export type Pt = { time: number; price: number };
-export type Drawing = { id: string; type: Tool; points: Pt[]; text?: string; color?: string; width?: number; dash?: boolean };
+export type Drawing = { id: string; type: Tool; points: Pt[]; text?: string; color?: string; width?: number; dash?: boolean; off?: boolean };
 export const TOOLS: Record<Tool, { name: string; icon: string; points: number }> = {
   trend: { name: "Trend line", icon: "╱", points: 2 }, ray: { name: "Ray", icon: "↗", points: 2 },
   extline: { name: "Extended line", icon: "⟷", points: 2 }, hline: { name: "Horizontal line", icon: "─", points: 1 },
@@ -13,6 +13,15 @@ export const TOOLS: Record<Tool, { name: string; icon: string; points: number }>
   prange: { name: "Price range", icon: "⇕", points: 2 }, emoji: { name: "Emoji / icon", icon: "☺", points: 1 },
   info: { name: "Info line", icon: "ⓘ", points: 2 }, cross: { name: "Cross line", icon: "┼", points: 1 },
   circle: { name: "Circle", icon: "○", points: 2 }, triangle: { name: "Triangle", icon: "△", points: 3 },
+  angle: { name: "Trend angle", icon: "∠", points: 2 },
+  pitchfork: { name: "Pitchfork", icon: "⋔", points: 3 },
+  flat: { name: "Flat top/bottom channel", icon: "⊼", points: 3 },
+  ellipse: { name: "Ellipse", icon: "⬭", points: 2 },
+  brush: { name: "Brush", icon: "🖌", points: 2 },
+  path: { name: "Path (double-click to finish)", icon: "〰", points: 99 },
+  callout: { name: "Callout", icon: "💬", points: 2 },
+  plabel: { name: "Price label", icon: "🏷", points: 1 },
+  note: { name: "Note", icon: "📝", points: 1 },
 };
 export const POINTS = Object.fromEntries(Object.entries(TOOLS).map(([k, v]) => [k, v.points])) as Record<Tool, number>;
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -25,6 +34,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   hidden = false;
   selected?: string;
   select(id?: string) { this.selected = id; }
+  set(list: Drawing[]) { this.drawings = list; }
   bars: { time: number; open: number; high: number; low: number; close: number }[] = [];
   private shapes = new Map<string, { segs: number[][]; handles: [number, number, number][] }>();
 
@@ -96,6 +106,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       ctx.strokeStyle = ctx.fillStyle = d.color ?? (d.type === "measure" ? "#2962ff" : "#f7c948");
       ctx.lineWidth = d.width ?? 1.5; ctx.setLineDash(d.dash ? [6, 4] : []);
       segs = [];
+      if (d.off) continue;
       ctx.font = "11px sans-serif";
       let tint = d.type === "rect" ? "rgba(247,201,72,0.12)" : d.type === "measure" ? "rgba(41,98,255,0.12)" : "";
       ctx.beginPath();
@@ -109,7 +120,39 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
         ctx.font = t === "*" ? "bold 16px sans-serif" : "12px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(t, x1, y1); ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
       }
+      else if (d.type === "brush" || d.type === "path") {
+        for (let k = 1; k < d.points.length; k++) {
+          const p = this.xy(d.points[k - 1]), q = this.xy(d.points[k]);
+          if (p.x !== null && p.y !== null && q.x !== null && q.y !== null) seg(p.x, p.y, q.x, q.y, 0);
+        }
+      }
+      else if ((d.type === "plabel" || d.type === "note") && x1 !== null && y1 !== null) {
+        const t = d.type === "plabel" ? a.price.toFixed(2) : "📝";
+        ctx.fillText(t, x1 + 6, y1 - 6); seg(x1, y1, x1 + 6 + ctx.measureText(t).width, y1 - 10, 0);
+        if (d.type === "note" && d.id === this.selected) ctx.fillText(d.text ?? "", x1 + 6, y1 + 12);
+      }
       else if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        if (d.type === "angle") {
+          const r = Math.atan2(y2 - y1, x2 - x1);
+          seg(x1, y1, x2, y2, 0); seg(x1, y1, x1 + 40, y1, 0);
+          ctx.moveTo(x1 + 24, y1); ctx.arc(x1, y1, 24, 0, r, r < 0);
+          ctx.fillText(`${((-r * 180) / Math.PI).toFixed(1)}°`, x1 + 44, y1 - 4);
+        }
+        if (d.type === "callout") { seg(x1, y1, x2, y2, 0); ctx.fillText(d.text ?? "", x2 + 4, y2); seg(x2, y2 + 4, x2 + 4 + ctx.measureText(d.text ?? "").width, y2 + 4, 0); }
+        if (d.type === "ellipse") {
+          const rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2, cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          for (let k = 0; k < 24; k++) { const p = (k * Math.PI) / 12, q = p + Math.PI / 12; segs.push([cx + rx * Math.cos(p), cy + ry * Math.sin(p), cx + rx * Math.cos(q), cy + ry * Math.sin(q)]); }
+        }
+        if (d.type === "flat" && y3 !== null) { seg(x1, y1, x2, y2, 0); seg(x1, y3, x2, y3, 0); }
+        if (d.type === "pitchfork") {
+          if (x3 === null || y3 === null) seg(x1, y1, x2, y2, 0);
+          else {
+            const dx = (x2 + x3) / 2 - x1, dy = (y2 + y3) / 2 - y1;
+            for (const [px, py] of [[x1, y1], [x2, y2], [x3, y3]]) seg(px, py, px + dx, py + dy, 1);
+            seg(x2, y2, x3, y3, 0);
+          }
+        }
         if (d.type === "info") {
           seg(x1, y1, x2, y2, 0);
           const delta = b.price - a.price, n = this.times.indexOf(this.snap(b.time)) - this.times.indexOf(this.snap(a.time));
@@ -159,7 +202,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       if (tint) { ctx.fillStyle = tint; ctx.fill(); }
       if ((d.type === "text" || d.type === "emoji") && x1 !== null && y1 !== null) segs.push([x1 - 6, y1 - 4, x1 + ctx.measureText(d.text ?? "").width, y1 - 4]);
       const handles: [number, number, number][] = [];
-      d.points.forEach((p, k) => { const { x, y } = this.xy(p); if (x !== null && y !== null) handles.push([x, y, k]); });
+      if (d.type !== "brush") d.points.forEach((p, k) => { const { x, y } = this.xy(p); if (x !== null && y !== null) handles.push([x, y, k]); });
       this.shapes.set(d.id, { segs, handles });
       if (d.id === this.selected) for (const [x, y] of handles) { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = "#2962ff"; ctx.lineWidth = 2; ctx.stroke(); }
     }
