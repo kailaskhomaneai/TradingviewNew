@@ -1,7 +1,7 @@
 "use client";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { onOpenChart, openChart } from "./go";
 import { useEffect, useState } from "react";
 import { reorder } from "@/lib/watchlist/order";
 import { parseSymbols } from "@/lib/watchlist/parse";
@@ -41,7 +41,6 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
   const [dragId, setDragId] = useState<string>();
   const [over, setOver] = useState<string>();
-  const router = useRouter();
   const [picked, setPicked] = useState<{ list?: string; ids: string[] }>({ ids: [] });
   const [anchor, setAnchor] = useState<string>();
   const [copied, setCopied] = useState("");
@@ -220,7 +219,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
       e.preventDefault();
       const at = rows.findIndex((w) => w.exchange === exchange && w.ticker === ticker), step = e.key === "ArrowDown" ? 1 : -1;
       const next = rows[at < 0 ? 0 : (at + step + rows.length) % rows.length];
-      router.push(`/chart/${next.exchange}:${encodeURIComponent(next.ticker)}?tf=${tf}`);
+      openChart(next.exchange, next.ticker, tf);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -321,7 +320,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
                   <button aria-label="Remove flag" onClick={() => setFlag(w.id, null)} className="px-1 text-xs">✕</button>
                 </div>
               )}
-              <Link draggable={false} onClick={(e) => click(e, w.id)} className={`${cols} h-full select-none`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
+              <Link draggable={false} onClick={(e) => { click(e, w.id); onOpenChart(e, w.exchange, w.ticker, tf); }} className={`${cols} h-full select-none`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
                 <span className="flex min-w-0 items-center gap-1.5 text-left font-medium"><Logo ticker={w.ticker} /><span className="truncate">{w.ticker}</span></span>
                 <span>{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
                 <span className={tone(pct ?? 0)}>{qt?.prev ? inr.format(qt.last - qt.prev) : ""}</span>

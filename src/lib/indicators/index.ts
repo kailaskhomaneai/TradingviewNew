@@ -1,5 +1,6 @@
 import type { Candle } from "../data/provider";
 import { atr, bollinger, cci, donchian, ema, macd, obv, roc, rsi, sma, stochastic, williamsR, wma, type Num } from "./calc";
+import { adx, psar, relativeStrength, volatilityStop } from "./trend";
 
 export type ParamDef = { key: string; label: string; default: number; min: number; max: number; step: number };
 export type IndicatorDef = {
@@ -7,7 +8,7 @@ export type IndicatorDef = {
   name: string;
   placement: "overlay" | "pane";
   params: ParamDef[];
-  outputs: { name: string; style: "line" | "histogram"; color: string }[];
+  outputs: { name: string; style: "line" | "histogram" | "dots"; color: string }[];
   levels?: number[];
   compute: (c: Candle[], p: Record<string, number>) => Num[];
 };
@@ -36,6 +37,14 @@ const defs: IndicatorDef[] = [
   { id: "roc", name: "ROC", placement: "pane", params: [{ ...period(12), min: 1 }], outputs: [line("ROC", "#f7c948")], levels: [0], compute: (c, p) => [roc(closes(c), p.period)] },
   { id: "willr", name: "Williams %R", placement: "pane", params: [period(14)], outputs: [line("%R", "#a78bfa")], levels: [-20, -80], compute: (c, p) => [williamsR(c, p.period)] },
   { id: "obv", name: "OBV", placement: "pane", params: [], outputs: [line("OBV", "#26a69a")], compute: (c) => [obv(c)] },
+  { id: "adx", name: "ADX and DI", placement: "pane", params: [period(14)], outputs: [line("ADX", "#f7c948"), line("+DI", "#26a69a"), line("-DI", "#ef5350")], levels: [25], compute: (c, p) => adx(c, p.period) },
+  { id: "ema3", name: "Multiple EMA (14, 21, 50)", placement: "overlay", params: [{ ...period(14), key: "a", label: "EMA 1" }, { ...period(21), key: "b", label: "EMA 2" }, { ...period(50), key: "c", label: "EMA 3" }],
+    outputs: [line("EMA 1", "#26a69a"), line("EMA 2", "#ff9800"), line("EMA 3", "#e040fb")], compute: (c, p) => [p.a, p.b, p.c].map((n) => ema(closes(c), n)) },
+  { id: "psar", name: "Parabolic SAR", placement: "overlay", params: [{ key: "step", label: "Step", default: 0.02, min: 0.001, max: 0.5, step: 0.001 }, { key: "max", label: "Max", default: 0.2, min: 0.01, max: 1, step: 0.01 }],
+    outputs: [{ name: "SAR", style: "dots", color: "#2962ff" }], compute: (c, p) => [psar(c, p.step, p.max)] },
+  { id: "rs", name: "Relative Strength (vs Nifty 50)", placement: "pane", params: [period(55)], outputs: [line("RS", "#26a69a")], levels: [0], compute: (c, p) => [relativeStrength(c, p.period)] },
+  { id: "vstop", name: "Volatility Stop", placement: "overlay", params: [period(20), { key: "mult", label: "Multiplier", default: 2, min: 0.1, max: 10, step: 0.1 }],
+    outputs: [{ name: "Stop", style: "dots", color: "#ff9800" }], compute: (c, p) => [volatilityStop(c, p.period, p.mult)] },
 ];
 
 export const REGISTRY: Record<string, IndicatorDef> = Object.fromEntries(defs.map((d) => [d.id, d]));

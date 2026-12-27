@@ -6,6 +6,7 @@ import { DrawingsPrimitive, POINTS, TOOLS, type Drawing, type Pt, type Tool } fr
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Watchlist from "./Watchlist";
+import { onOpenChart } from "./go";
 import { embedded, IndicatorTemplates, useEmbed } from "./embed";
 import { useChartTools } from "./tools";
 import { GROUPS, ICONS, ToolButton } from "./ToolIcons";
@@ -80,6 +81,8 @@ export default function Chart({ symbol }: { symbol: string }) {
   const [tpls, setTpls] = useState<(Partial<Drawing> & { name: string })[]>([]);
   const symbolRef = useRef(symbol);
   const exchange = symbol.split(":")[0] as Exchange;
+  const [seen, setSeen] = useState(symbol);
+  if (seen !== symbol) { setSeen(symbol); setReplay(null); }
   const status = marketStatus(new Date(), exchange);
 
   const { data, error, isFetching, isPlaceholderData } = useQuery({
@@ -95,7 +98,19 @@ export default function Chart({ symbol }: { symbol: string }) {
   });
   const results = useQuery({ queryKey: ["search", term], queryFn: () => get<SymbolInfo[]>(`/api/symbols/search?q=${encodeURIComponent(term)}`), enabled: !!term });
   const candles = useMemo(() => { const all = data?.candles ?? []; return replay === null ? all : all.slice(0, replay); }, [data, replay]);
-  const values = useMemo(() => insts.map((n) => REGISTRY[n.id].compute(candles, n.params)), [candles, insts]);
+  const needBench = insts.some((n) => n.id === "rs");
+  const bench = useQuery({
+    queryKey: ["bench", tf, years], enabled: needBench,
+    queryFn: () => {
+      const to = (Math.floor(Date.now() / 86400000) + 1) * 86400;
+      return get<{ candles: Candle[] }>(`/api/candles?symbol=${encodeURIComponent("NSE:NIFTY 50")}&tf=${tf}&from=${to - years * 365 * 86400}&to=${to}`);
+    },
+  });
+  const values = useMemo(() => {
+    const at = new Map(bench.data?.candles.map((c) => [c.time, c.close]));
+    const input = needBench ? candles.map((c) => ({ ...c, bench: at.get(c.time) })) : candles;
+    return insts.map((n) => REGISTRY[n.id].compute(input, n.params));
+  }, [candles, insts, needBench, bench.data]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -260,13 +275,13 @@ export default function Chart({ symbol }: { symbol: string }) {
     a.price.setData(rows as never); // row shape depends on the series type chosen above
     volume.setData(list.map((c) => ({ time: c.time as UTCTimestamp, value: c.volume, color: c.close >= c.open ? "#26a69a66" : "#ef535066" })));
     if (isPlaceholderData) return;
-    if (shown.current !== tf) {
-      shown.current = tf;
+    if (shown.current !== `${symbol}|${tf}`) {
+      shown.current = `${symbol}|${tf}`;
       chart.priceScale("right").applyOptions({ autoScale: true });
       chart.timeScale().setVisibleLogicalRange({ from: list.length - 150, to: list.length });
     }
     if (pending.current) { applyRange(pending.current, list); pending.current = null; }
-  }, [data, candles, isPlaceholderData, tf, applyRange, type]);
+  }, [data, candles, symbol, isPlaceholderData, tf, applyRange, type]);
 
   useEffect(() => {
     const a = api.current;
@@ -278,7 +293,7 @@ export default function Chart({ symbol }: { symbol: string }) {
       if (def.placement === "pane") pane++;
       def.outputs.forEach((o, j) => {
         const base = { color: o.color, lastValueVisible: false, priceLineVisible: false };
-        const s = (o.style === "histogram" ? a.chart.addSeries(HistogramSeries, base, pane) : a.chart.addSeries(LineSeries, { ...base, lineWidth: 1 }, pane)) as ISeriesApi<SeriesType>;
+        const s = (o.style === "histogram" ? a.chart.addSeries(HistogramSeries, base, pane) : a.chart.addSeries(LineSeries, { ...base, lineWidth: 1, ...(o.style === "dots" && { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2 }) }, pane)) as ISeriesApi<SeriesType>;
         s.setData(candles.map((c, i) => { const v = values[k][j][i]; return v === undefined ? { time: c.time as UTCTimestamp } : { time: c.time as UTCTimestamp, value: v }; }) as never);
         if (j === 0) def.levels?.forEach((price) => s.createPriceLine({ price, color: "#555", lineStyle: 2, axisLabelVisible: false }));
         made.push(s);
@@ -290,14 +305,18 @@ export default function Chart({ symbol }: { symbol: string }) {
 
   useEffect(() => {
     symbolRef.current = symbol;
+    let stale = false;
+    if (api.current) { api.current.prim.set([]); api.current.prim.select(); api.current.prim.update(); }
+    saved.current = []; past.current = []; future.current = [];
     const [exchange, ticker] = symbol.split(":");
     createClient().from("drawings").select("id,type,points,style").eq("exchange", exchange).eq("ticker", ticker).order("created_at").then(({ data }) => {
-      if (!api.current) return;
+      if (stale || !api.current) return;
       api.current.prim.drawings = ((data ?? []) as (Drawing & { style?: { text?: string; color?: string; width?: number; dash?: boolean } })[]).map((d) => ({ id: d.id, type: d.type, points: d.points, ...d.style }));
       saved.current = structuredClone(api.current.prim.drawings); past.current = []; future.current = [];
       setList((l) => l && [...saved.current]);
       api.current.prim.update();
     });
+    return () => { stale = true; };
   }, [symbol]);
 
   useEffect(() => { if (api.current) { api.current.prim.hidden = hide; api.current.prim.update(); } }, [hide]);
@@ -397,7 +416,7 @@ export default function Chart({ symbol }: { symbol: string }) {
           {q && (
             <ul className="absolute z-10 w-72 rounded border border-[var(--line)] bg-[var(--panel)]">
               {results.data?.map((s) => (
-                <li key={s.exchange + s.ticker}><Link className="block px-2 py-1 hover:bg-[var(--hover)]" href={`/chart/${s.exchange}:${encodeURIComponent(s.ticker)}?tf=${tf}`}>{s.ticker} <span className="opacity-60">{s.name} · {s.exchange}</span></Link></li>
+                <li key={s.exchange + s.ticker}><Link onClick={(e) => { onOpenChart(e, s.exchange, s.ticker, tf); setQ(""); }} className="block px-2 py-1 hover:bg-[var(--hover)]" href={`/chart/${s.exchange}:${encodeURIComponent(s.ticker)}?tf=${tf}`}>{s.ticker} <span className="opacity-60">{s.name} · {s.exchange}</span></Link></li>
               ))}
               {results.data?.length === 0 && <li className="px-2 py-1">No matching symbol</li>}
             </ul>
@@ -419,13 +438,9 @@ export default function Chart({ symbol }: { symbol: string }) {
       </header>
       {(tool || note) && <p>{tool && <span className="opacity-70">{TOOLS[tool].name}: click {POINTS[tool]} point{POINTS[tool] > 1 ? "s" : ""} on the chart (Esc cancels)</span>}{note && <span role="alert" className="text-red-400"> {note}</span>}</p>}
       {panel && (
-        <section className="rounded border border-[var(--line)] bg-[var(--panel)] p-2">
+        <section aria-label="Indicators" className="fixed left-14 top-24 z-30 flex max-h-[75vh] w-72 flex-col gap-1 overflow-y-auto rounded border border-[var(--line)] bg-[var(--panel)] p-2 shadow-lg">
+          <div className="flex justify-between"><strong>Indicators</strong><button aria-label="Close indicators" onClick={() => setPanel(false)}>✕</button></div>
           <IndicatorTemplates insts={insts} onApply={(t) => { setInsts(t); nextUid.current = Math.max(0, ...t.map((n) => n.uid)) + 1; }} />
-          <div className="flex flex-wrap gap-1">
-            {Object.values(REGISTRY).map((d) => (
-              <button key={d.id} className={btn} onClick={() => setInsts([...insts, { uid: nextUid.current++, id: d.id, params: Object.fromEntries(d.params.map((p) => [p.key, p.default])) }])}>+ {d.name}</button>
-            ))}
-          </div>
           {insts.map((n) => (
             <div key={n.uid} className="mt-1 flex flex-wrap items-center gap-2">
               <strong>{REGISTRY[n.id].name}</strong>
@@ -438,6 +453,11 @@ export default function Chart({ symbol }: { symbol: string }) {
               <button onClick={() => setInsts(insts.filter((m) => m.uid !== n.uid))} className={btn}>Remove</button>
             </div>
           ))}
+          <div className="flex shrink-0 flex-col">
+            {Object.values(REGISTRY).map((d) => (
+              <button key={d.id} className={`${btn} text-left`} onClick={() => setInsts([...insts, { uid: nextUid.current++, id: d.id, params: Object.fromEntries(d.params.map((p) => [p.key, p.default])) }])}>+ {d.name}</button>
+            ))}
+          </div>
         </section>
       )}
       {error && <p role="alert" className="text-red-400">{error.message}</p>}
@@ -478,7 +498,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         {sel && (
           <div role="toolbar" aria-label="Drawing style" className="fixed left-16 top-28 z-30 flex items-center gap-2 rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1">
             <span>{TOOLS[sel.type].name}</span>
-            <input type="color" aria-label="Colour" value={sel.color ?? "#f7c948"} onChange={(e) => restyle({ color: e.target.value })} className="h-6 w-8 bg-transparent" />
+            <input type="color" aria-label="Colour" value={sel.color ?? "#2962ff"} onChange={(e) => restyle({ color: e.target.value })} className="h-6 w-8 bg-transparent" />
             <select aria-label="Line width" value={sel.width ?? 1.5} onChange={(e) => restyle({ width: Number(e.target.value) })} className="bg-[var(--panel)]">{[1, 1.5, 2, 3, 4].map((n) => <option key={n} value={n}>{n}px</option>)}</select>
             <label><input type="checkbox" checked={!!sel.dash} onChange={(e) => restyle({ dash: e.target.checked })} /> Dashed</label>
             <select aria-label="Apply template" value="" onFocus={() => { try { setTpls(JSON.parse(localStorage.getItem("draw-templates") ?? "[]")); } catch {} }} onChange={(e) => { const t = tpls.find((x) => x.name === e.target.value); if (t) restyle({ color: t.color, width: t.width, dash: t.dash }); }} className="bg-[var(--panel)]"><option value="">Template</option>{tpls.map((t) => <option key={t.name}>{t.name}</option>)}</select>

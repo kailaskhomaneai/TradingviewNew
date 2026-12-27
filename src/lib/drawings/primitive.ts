@@ -103,12 +103,12 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     for (const d of this.preview ? [...this.drawings, this.preview] : this.drawings) {
       const [a, b = a, c = b] = d.points;
       const x1 = X(a.time), y1 = Y(a.price), x2 = X(b.time), y2 = Y(b.price), x3 = X(c.time), y3 = Y(c.price);
-      ctx.strokeStyle = ctx.fillStyle = d.color ?? (d.type === "measure" ? "#2962ff" : "#f7c948");
+      ctx.strokeStyle = ctx.fillStyle = d.color ?? (d.type === "measure" ? "#2962ff" : "#2962ff");
       ctx.lineWidth = d.width ?? 1.5; ctx.setLineDash(d.dash ? [6, 4] : []);
       segs = [];
       if (d.off) continue;
       ctx.font = "11px sans-serif";
-      let tint = d.type === "rect" ? "rgba(247,201,72,0.12)" : d.type === "measure" ? "rgba(41,98,255,0.12)" : "";
+      let tint = d.type === "rect" ? "rgba(41,98,255,0.12)" : d.type === "measure" ? "rgba(41,98,255,0.12)" : "";
       ctx.beginPath();
       if (d.type === "hline" && y1 !== null) seg(0, y1, w, y1, 0);
       else if (d.type === "hray" && x1 !== null && y1 !== null) seg(x1, y1, w, y1, 0);
