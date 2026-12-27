@@ -1,6 +1,7 @@
 "use client";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { reorder } from "@/lib/watchlist/order";
 import { parseSymbols } from "@/lib/watchlist/parse";
@@ -16,6 +17,12 @@ const ib = "rounded px-2 py-1 hover:bg-[var(--hover)]";
 const mi = "block w-full px-3 py-1.5 text-left hover:bg-[var(--hover)] disabled:opacity-40";
 const cols = "grid grid-cols-[minmax(0,1fr)_5rem_4rem_4rem] items-center gap-1 pl-3 pr-2 text-right tabular-nums";
 const tone = (n: number) => (n < 0 ? "text-[var(--down)]" : "text-[var(--up)]");
+
+/** Coloured initials in place of a company logo; the same ticker always gets the same colour. */
+function Logo({ ticker }: { ticker: string }) {
+  const hue = [...ticker].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white" style={{ background: `hsl(${hue} 55% 42%)` }}>{ticker.slice(0, 2)}</span>;
+}
 
 export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }) {
   const qc = useQueryClient();
@@ -34,6 +41,10 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const [sort, setSort] = useState<{ col: SortCol; dir: 1 | -1 } | null>(null);
   const [dragId, setDragId] = useState<string>();
   const [over, setOver] = useState<string>();
+  const router = useRouter();
+  const [picked, setPicked] = useState<{ list?: string; ids: string[] }>({ ids: [] });
+  const [anchor, setAnchor] = useState<string>();
+  const [copied, setCopied] = useState("");
   useEffect(() => {
     setActiveRaw(localStorage.getItem("wl-active") ?? undefined);
     setWidth(Number(localStorage.getItem("wl-width")) || 320);
@@ -178,6 +189,42 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
     onDrop: (e: React.DragEvent) => { e.preventDefault(); move(w.id); },
     onDragEnd: () => { setDragId(undefined); setOver(undefined); },
   });
+  const rows = shown.filter((w) => w.exchange !== "#");
+  const chosen = picked.list === current ? rows.filter((w) => picked.ids.includes(w.id)).map((w) => w.id) : [];
+  const choose = (ids: string[]) => setPicked({ list: current, ids });
+  const click = (e: React.MouseEvent, id: string) => {
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); choose(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]); setAnchor(id); }
+    else if (e.shiftKey) {
+      e.preventDefault();
+      const a = Math.max(0, rows.findIndex((w) => w.id === (anchor ?? rows.find((r) => r.exchange === exchange && r.ticker === ticker)?.id))), b = rows.findIndex((w) => w.id === id);
+      choose(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((w) => w.id));
+    } else { choose([]); setAnchor(id); }
+  };
+  const bulk = async (flag: string | null | undefined) => {
+    if (flag === undefined && !confirm(`Remove ${chosen.length} symbols from this list?`)) return;
+    const table = createClient().from("watchlist_items");
+    const { error } = await (flag === undefined ? table.delete() : table.update({ flag })).in("id", chosen);
+    if (error) setCopied("Could not update the list"); else choose([]);
+    reload();
+  };
+  const share = async (only: Item[]) => {
+    const text = only.map((w) => (w.exchange === "#" ? `###${w.ticker}` : `${w.exchange}:${w.ticker}`)).join(",");
+    try { await navigator.clipboard.writeText(text); setCopied("Copied. Paste it in a message to share."); } catch { setCopied("Could not copy. Use Import or export, then Export list."); }
+    setTimeout(() => setCopied(""), 4000);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "Escape") setPicked({ ids: [] });
+      if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !rows.length || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      const at = rows.findIndex((w) => w.exchange === exchange && w.ticker === ticker), step = e.key === "ArrowDown" ? 1 : -1;
+      const next = rows[at < 0 ? 0 : (at + step + rows.length) % rows.length];
+      router.push(`/chart/${next.exchange}:${encodeURIComponent(next.ticker)}?tf=${tf}`);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  });
   const has = items.some((w) => w.exchange === exchange && w.ticker === ticker);
   const err = lists.error ?? itemsQ.error;
   const sel = items.find((w) => w.exchange === exchange && w.ticker === ticker);
@@ -206,6 +253,8 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
             {item("Rename list", rename)}
             {item("Import or export", () => setImp(!imp))}
             {item("Delete list", del)}
+            {item("Copy list to share", () => share(items))}
+            {item("Select all symbols", () => choose(rows.map((w) => w.id)))}
           </div>
         )}
       </div>
@@ -231,6 +280,17 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
           <button disabled={has || !current} onClick={() => add(exchange, ticker)} className={mi}>Add {symbol}</button>
         </div>
       )}
+      {copied && <p role="status" className="px-3 py-1 text-xs text-[var(--accent)]">{copied}</p>}
+      {chosen.length > 0 && (
+        <div role="toolbar" aria-label="Selected symbols" className="flex flex-wrap items-center gap-1 border-b border-[var(--line)] px-3 py-1 text-xs">
+          <strong>{chosen.length} selected</strong>
+          {FLAGS.map((c) => <button key={c} aria-label={`Flag selected ${c}`} onClick={() => bulk(c)} className="h-4 w-4 rounded-sm" style={{ background: c }} />)}
+          <button className={ib} onClick={() => bulk(null)}>Unflag</button>
+          <button className={ib} onClick={() => share(rows.filter((w) => chosen.includes(w.id)))}>Copy</button>
+          <button className={ib} onClick={() => bulk(undefined)}>Remove</button>
+          <button className={ib} aria-label="Clear selection" onClick={() => choose([])}>✕</button>
+        </div>
+      )}
       {target && <p className="px-3 py-1 text-xs opacity-70">Adding to “{items.find((w) => w.id === target)?.ticker}” <button aria-label="Stop adding to section" onClick={() => setTarget(undefined)}>✕</button></p>}
       <div className={`${cols} border-b border-[var(--line)] py-1 text-xs text-[var(--muted)]`}>
         <button className="text-left" onClick={() => cycle("symbol")}>Symbol{arrow("symbol")}</button>
@@ -253,7 +313,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
           );
           const q = qMap.get(w.id), qt = q?.data, pct = qt?.prev ? ((qt.last - qt.prev) / qt.prev) * 100 : undefined;
           return (
-            <div key={w.id} {...dnd(w)} className={`group relative h-8 border-y border-transparent ${w === sel ? "bg-[var(--hover)] shadow-[inset_0_0_0_1px_var(--accent)]" : "hover:bg-[var(--hover)]"} ${over === w.id ? "border-t-[var(--accent)]" : ""}`}>
+            <div key={w.id} {...dnd(w)} className={`group relative h-8 border-y border-transparent ${chosen.includes(w.id) ? "bg-[var(--accent)]/25" : w === sel ? "bg-[var(--hover)] shadow-[inset_0_0_0_1px_var(--accent)]" : "hover:bg-[var(--hover)]"} ${over === w.id ? "border-t-[var(--accent)]" : ""}`}>
               <button aria-label={`Flag ${w.ticker}`} title="Flag symbol" onClick={() => setFlagFor(flagFor === w.id ? undefined : w.id)} className="absolute inset-y-1 left-1 z-10 w-1.5 rounded-sm opacity-0 group-hover:opacity-100 focus:opacity-100" style={w.flag ? { background: w.flag, opacity: 1 } : { background: "var(--muted)" }} />
               {flagFor === w.id && (
                 <div className="absolute left-3 top-7 z-30 flex items-center gap-1 rounded border border-[var(--line)] bg-[var(--panel)] p-1">
@@ -261,8 +321,8 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
                   <button aria-label="Remove flag" onClick={() => setFlag(w.id, null)} className="px-1 text-xs">✕</button>
                 </div>
               )}
-              <Link draggable={false} className={`${cols} h-full`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
-                <span className="truncate text-left font-medium">{w.ticker}</span>
+              <Link draggable={false} onClick={(e) => click(e, w.id)} className={`${cols} h-full select-none`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
+                <span className="flex min-w-0 items-center gap-1.5 text-left font-medium"><Logo ticker={w.ticker} /><span className="truncate">{w.ticker}</span></span>
                 <span>{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
                 <span className={tone(pct ?? 0)}>{qt?.prev ? inr.format(qt.last - qt.prev) : ""}</span>
                 <span className={tone(pct ?? 0)}>{pct === undefined ? "" : `${pct.toFixed(2)}%`}</span>
@@ -275,7 +335,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
       </div>
       {sel && info && (
         <section aria-label="Symbol details" className="border-t-4 border-[var(--line)] p-3 tabular-nums">
-          <p className="font-semibold">{sel.ticker} <span className="font-normal text-[var(--muted)]">{sel.exchange}</span></p>
+          <p className="flex items-center gap-2 font-semibold"><Logo ticker={sel.ticker} />{sel.ticker} <span className="font-normal text-[var(--muted)]">{sel.exchange}</span></p>
           <p className="text-2xl font-semibold">{inr.format(info.last)} <span className="text-xs font-normal text-[var(--muted)]">INR</span></p>
           {info.prev && <p className={tone(info.last - info.prev)}>{inr.format(info.last - info.prev)} ({(((info.last - info.prev) / info.prev) * 100).toFixed(2)}%)</p>}
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-xs">
