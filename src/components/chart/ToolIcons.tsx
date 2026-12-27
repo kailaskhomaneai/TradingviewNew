@@ -7,6 +7,15 @@ const dot = (cx: number, cy: number) => <circle cx={cx} cy={cy} r="1.8" fill="va
 
 /** Line-style icons in the manner of TradingView's drawing toolbar. */
 export const ICONS: Record<string, ReactNode> = {
+  angle: <span className="text-lg">∠</span>,
+  pitchfork: <span className="text-lg">⋔</span>,
+  flat: <span className="text-lg">⊼</span>,
+  ellipse: <span className="text-lg">⬭</span>,
+  brush: <span className="text-lg">🖌</span>,
+  path: <span className="text-lg">〰</span>,
+  callout: <span className="text-lg">💬</span>,
+  plabel: <span className="text-lg">🏷</span>,
+  note: <span className="text-lg">📝</span>,
   info: <span className="text-lg">ⓘ</span>,
   cross: <span className="text-lg">┼</span>,
   circle: <span className="text-lg">○</span>,
@@ -33,9 +42,9 @@ export const ICONS: Record<string, ReactNode> = {
 
 /** Toolbar groups, separated by a thin rule. */
 export const GROUPS = [
-  ["trend", "ray", "extline", "info", "cross", "hline", "hray", "vline", "channel"],
-  ["fib", "rect", "circle", "triangle", "arrow"],
-  ["text", "emoji"],
+  ["trend", "ray", "extline", "info", "cross", "hline", "hray", "vline", "channel", "flat", "pitchfork", "angle"],
+  ["fib", "rect", "circle", "triangle", "ellipse", "arrow", "brush", "path"],
+  ["text", "callout", "plabel", "note", "emoji"],
   ["measure", "prange"],
 ] as const;
 
