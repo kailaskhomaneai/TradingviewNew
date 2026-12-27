@@ -6,6 +6,7 @@ import { DrawingsPrimitive, POINTS, TOOLS, type Drawing, type Pt, type Tool } fr
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Watchlist from "./Watchlist";
+import IndicatorLegend, { type Inst } from "./IndicatorSettings";
 import { onOpenChart } from "./go";
 import { embedded, IndicatorTemplates, useEmbed } from "./embed";
 import { useChartTools } from "./tools";
@@ -19,7 +20,6 @@ const RANGES: Record<string, number> = { "1D": 1, "5D": 7, "1M": 31, "3M": 92, "
 const START: Record<Timeframe, number> = { "1D": 2, "1W": 10, "1M": 30 };
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TYPES = ["Candles", "Hollow", "Heikin Ashi", "Bars", "Line", "Area", "Baseline"] as const;
-type Inst = { uid: number; id: string; params: Record<string, number> };
 const EMOJIS = ["*", "⛔", "🚫", ...("😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😎🤩🥳😏😒😞😔😟😕😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫😶😐😑😬🙄😯😮😲🥱😴🤤😵🤐🥴🤢🤮😷👍👎👏🙌🙏💪👀🧠✅❌⚠️🔥🚀💰📈📉⭐💎🎯".match(/\p{Extended_Pictographic}\uFE0F?/gu) ?? [])];
 const compact = new Intl.NumberFormat("en-IN", { notation: "compact" });
 
@@ -291,9 +291,10 @@ export default function Chart({ symbol }: { symbol: string }) {
     insts.forEach((n, k) => {
       const def = REGISTRY[n.id];
       if (def.placement === "pane") pane++;
+      const at = def.placement === "pane" ? pane : 0; // price overlays always share the candle panel
       def.outputs.forEach((o, j) => {
-        const base = { color: o.color, lastValueVisible: false, priceLineVisible: false };
-        const s = (o.style === "histogram" ? a.chart.addSeries(HistogramSeries, base, pane) : a.chart.addSeries(LineSeries, { ...base, lineWidth: 1, ...(o.style === "dots" && { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2 }) }, pane)) as ISeriesApi<SeriesType>;
+        const base = { color: n.colors?.[j] ?? o.color, visible: !n.off, lastValueVisible: false, priceLineVisible: false };
+        const s = (o.style === "histogram" ? a.chart.addSeries(HistogramSeries, base, at) : a.chart.addSeries(LineSeries, { ...base, lineWidth: (n.width ?? 1) as 1 | 2 | 3 | 4, ...(o.style === "dots" && { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1 + (n.width ?? 1) }) }, at)) as ISeriesApi<SeriesType>;
         s.setData(candles.map((c, i) => { const v = values[k][j][i]; return v === undefined ? { time: c.time as UTCTimestamp } : { time: c.time as UTCTimestamp, value: v }; }) as never);
         if (j === 0) def.levels?.forEach((price) => s.createPriceLine({ price, color: "#555", lineStyle: 2, axisLabelVisible: false }));
         made.push(s);
@@ -441,18 +442,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         <section aria-label="Indicators" className="fixed left-14 top-24 z-30 flex max-h-[75vh] w-72 flex-col gap-1 overflow-y-auto rounded border border-[var(--line)] bg-[var(--panel)] p-2 shadow-lg">
           <div className="flex justify-between"><strong>Indicators</strong><button aria-label="Close indicators" onClick={() => setPanel(false)}>✕</button></div>
           <IndicatorTemplates insts={insts} onApply={(t) => { setInsts(t); nextUid.current = Math.max(0, ...t.map((n) => n.uid)) + 1; }} />
-          {insts.map((n) => (
-            <div key={n.uid} className="mt-1 flex flex-wrap items-center gap-2">
-              <strong>{REGISTRY[n.id].name}</strong>
-              {REGISTRY[n.id].params.map((p) => (
-                <label key={p.key} className="flex items-center gap-1">{p.label}
-                  <input type="number" min={p.min} max={p.max} step={p.step} defaultValue={n.params[p.key]} className="w-16 rounded border border-[var(--line)] bg-transparent px-1"
-                    onChange={(e) => { const v = e.target.valueAsNumber; if (v >= p.min && v <= p.max) setInsts(insts.map((m) => (m.uid === n.uid ? { ...m, params: { ...m.params, [p.key]: v } } : m))); }} />
-                </label>
-              ))}
-              <button onClick={() => setInsts(insts.filter((m) => m.uid !== n.uid))} className={btn}>Remove</button>
-            </div>
-          ))}
+          <p className="text-xs text-[var(--muted)]">Click an indicator’s name on the chart to change its settings.</p>
           <div className="flex shrink-0 flex-col">
             {Object.values(REGISTRY).map((d) => (
               <button key={d.id} className={`${btn} text-left`} onClick={() => setInsts([...insts, { uid: nextUid.current++, id: d.id, params: Object.fromEntries(d.params.map((p) => [p.key, p.default])) }])}>+ {d.name}</button>
@@ -523,7 +513,10 @@ export default function Chart({ symbol }: { symbol: string }) {
             {EMOJIS.map((e) => <button key={e} onClick={() => { emojiRef.current = e; setEmojis(false); pickTool("emoji"); }} className="rounded hover:bg-[var(--hover)]">{e}</button>)}
           </div>
         )}
-        <div ref={box} className="min-h-0 min-w-0 flex-1 bg-[var(--bg)]" />
+        <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--bg)]">
+          <div ref={box} className="h-full w-full" />
+          <IndicatorLegend insts={insts} onChange={setInsts} />
+        </div>
         {watch && !embedded() && <Watchlist symbol={symbol} tf={tf} />}
       </div>
       <footer className="flex flex-wrap gap-1 bg-[var(--bg)] px-2 py-0.5">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
