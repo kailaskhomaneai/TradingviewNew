@@ -12,7 +12,10 @@ type SortCol = "symbol" | "last" | "chg";
 type Item = { id: string; exchange: string; ticker: string; flag: string | null; position: number };
 const FLAGS = ["#ef5350", "#ff9800", "#f7c948", "#26a69a", "#2962ff", "#a78bfa"];
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const ib = "rounded px-1.5 py-1 hover:bg-[var(--hover)]";
+const ib = "rounded px-2 py-1 hover:bg-[var(--hover)]";
+const mi = "block w-full px-3 py-1.5 text-left hover:bg-[var(--hover)] disabled:opacity-40";
+const cols = "grid grid-cols-[minmax(0,1fr)_5rem_4rem_4rem] items-center gap-1 pl-3 pr-2 text-right tabular-nums";
+const tone = (n: number) => (n < 0 ? "text-[var(--down)]" : "text-[var(--up)]");
 
 export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }) {
   const qc = useQueryClient();
@@ -23,6 +26,8 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const [paste, setPaste] = useState("");
   const [msg, setMsg] = useState("");
   const [q, setQ] = useState("");
+  const [menu, setMenu] = useState<"add" | "more">();
+  const [width, setWidth] = useState(320);
   const [flagFor, setFlagFor] = useState<string>();
   const [target, setTarget] = useState<string>(); // section that new symbols are added to
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -31,6 +36,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const [over, setOver] = useState<string>();
   useEffect(() => {
     setActiveRaw(localStorage.getItem("wl-active") ?? undefined);
+    setWidth(Number(localStorage.getItem("wl-width")) || 320);
     try {
       const saved = JSON.parse(localStorage.getItem("wl-collapsed") ?? "[]");
       if (Array.isArray(saved)) setCollapsed(new Set(saved.filter((v): v is string => typeof v === "string")));
@@ -79,7 +85,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
         if (!res.ok) throw new Error(body.error);
         const c = body.candles as Candle[];
         if (!c.length) throw new Error("No data");
-        return { last: c[c.length - 1].close, prev: c.at(-2)?.close };
+        return { last: c[c.length - 1].close, prev: c.at(-2)?.close, bar: c[c.length - 1] };
       },
     })),
   });
@@ -174,18 +180,34 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   });
   const has = items.some((w) => w.exchange === exchange && w.ticker === ticker);
   const err = lists.error ?? itemsQ.error;
+  const sel = items.find((w) => w.exchange === exchange && w.ticker === ticker);
+  const info = sel ? qMap.get(sel.id)?.data : undefined;
+  const resize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const w = Math.min(520, Math.max(280, window.innerWidth - e.clientX));
+    setWidth(w); localStorage.setItem("wl-width", String(w));
+  };
+  const item = (label: string, run: () => void) => <button className={mi} onClick={() => { setMenu(undefined); run(); }}>{label}</button>;
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col overflow-hidden rounded border border-[var(--line)] bg-[var(--panel)] text-sm">
-      <div className="flex items-center gap-1 border-b border-[var(--line)] p-2">
-        <select aria-label="Watchlist" value={current ?? ""} onChange={(e) => setActive(e.target.value)} className="min-w-0 flex-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1">
+    <aside style={{ width }} className="relative flex max-w-[85vw] shrink-0 flex-col overflow-hidden bg-[var(--bg)] text-[13px]">
+      <div aria-hidden onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize touch-none hover:bg-[var(--accent)]" />
+      <div className="relative flex items-center gap-1 border-b border-[var(--line)] p-2">
+        <select aria-label="Watchlist" value={current ?? ""} onChange={(e) => setActive(e.target.value)} className="min-w-0 flex-1 cursor-pointer rounded bg-[var(--bg)] py-1 text-sm font-semibold hover:bg-[var(--hover)]">
           {lists.data?.map((l) => <option key={l.id} value={l.id}>{l.favorite ? "★ " : ""}{l.name}</option>)}
         </select>
-        <button title={favNow ? "Remove from favourites" : "Add to favourites"} aria-pressed={!!favNow} onClick={toggleFav} className={`${ib} ${favNow ? "text-yellow-400" : ""}`}>{favNow ? "★" : "☆"}</button>
-        <button title="New watchlist" onClick={newList} className={ib}>＋</button>
-        <button title="Rename" onClick={rename} className={ib}>✎</button>
-        <button title="Import / export" onClick={() => setImp(!imp)} className={ib}>⇅</button>
-        <button title="Delete watchlist" onClick={del} className={ib}>🗑</button>
+        <button title="Add symbol" aria-label="Add symbol" aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? undefined : "add")} className={`${ib} text-lg leading-none`}>＋</button>
+        <button title="Watchlist options" aria-label="Watchlist options" aria-expanded={menu === "more"} onClick={() => setMenu(menu === "more" ? undefined : "more")} className={`${ib} text-lg leading-none`}>⋯</button>
+        {menu === "more" && (
+          <div className="absolute right-2 top-11 z-30 w-52 rounded-md border border-[var(--line)] bg-[var(--panel)] py-1 shadow-lg">
+            {item(favNow ? "Remove from favourites" : "Add to favourites", toggleFav)}
+            {item("Add section", addSection)}
+            {item("Create new list", newList)}
+            {item("Rename list", rename)}
+            {item("Import or export", () => setImp(!imp))}
+            {item("Delete list", del)}
+          </div>
+        )}
       </div>
       {imp && (
         <div className="space-y-1 border-b border-[var(--line)] p-2 text-xs">
@@ -197,32 +219,32 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
           {msg && <p role="status">{msg}</p>}
         </div>
       )}
-      <div className="relative p-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add symbol…" aria-label="Add symbol" className="w-full rounded border border-[var(--line)] bg-transparent px-2 py-1" />
-        {q.trim() && (
-          <ul className="absolute left-2 right-2 z-10 rounded border border-[var(--line)] bg-[var(--bg)]">
-            {found.data?.map((s) => <li key={s.exchange + s.ticker}><button className="block w-full px-2 py-1 text-left hover:bg-[var(--hover)]" onClick={() => add(s.exchange, s.ticker)}>{s.ticker} <span className="opacity-60">{s.name} · {s.exchange}</span></button></li>)}
-            {found.data?.length === 0 && <li className="px-2 py-1 opacity-60">No matching symbol</li>}
-          </ul>
-        )}
-        <button disabled={has || !current} onClick={() => add(exchange, ticker)} className="mt-1 w-full rounded px-2 py-1 text-left hover:bg-[var(--hover)] disabled:opacity-40">+ Add {symbol}</button>
-        <button onClick={addSection} className="w-full rounded px-2 py-1 text-left hover:bg-[var(--hover)]">+ Add section</button>
-        {target && <p className="px-2 text-xs opacity-70">Adding to “{items.find((w) => w.id === target)?.ticker}” <button aria-label="Stop adding to section" onClick={() => setTarget(undefined)}>✕</button></p>}
-      </div>
-      <div className="flex gap-2 border-y border-[var(--line)] px-2 py-1 text-xs opacity-80">
-        <span className="w-5" />
-        <button className="flex-1 text-left" aria-label="Sort by symbol" onClick={() => cycle("symbol")}>Symbol{arrow("symbol")}</button>
-        <button aria-label="Sort by last price" onClick={() => cycle("last")}>Last{arrow("last")}</button>
-        <button className="w-14 text-right" aria-label="Sort by change percent" onClick={() => cycle("chg")}>Chg%{arrow("chg")}</button>
-        <span className="w-3" />
+      {menu === "add" && (
+        <div className="border-b border-[var(--line)] p-2">
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setMenu(undefined); } }} placeholder="Search symbol to add" aria-label="Search symbol to add" className="w-full rounded-md border border-[var(--line)] bg-transparent px-2 py-1.5" />
+          {q.trim() && (
+            <ul className="mt-1 max-h-56 overflow-auto">
+              {found.data?.map((r) => <li key={r.exchange + r.ticker}><button className={mi} onClick={() => add(r.exchange, r.ticker)}>{r.ticker} <span className="opacity-60">{r.name} · {r.exchange}</span></button></li>)}
+              {found.data?.length === 0 && <li className="px-3 py-1 opacity-60">No matching symbol</li>}
+            </ul>
+          )}
+          <button disabled={has || !current} onClick={() => add(exchange, ticker)} className={mi}>Add {symbol}</button>
+        </div>
+      )}
+      {target && <p className="px-3 py-1 text-xs opacity-70">Adding to “{items.find((w) => w.id === target)?.ticker}” <button aria-label="Stop adding to section" onClick={() => setTarget(undefined)}>✕</button></p>}
+      <div className={`${cols} border-b border-[var(--line)] py-1 text-xs text-[var(--muted)]`}>
+        <button className="text-left" onClick={() => cycle("symbol")}>Symbol{arrow("symbol")}</button>
+        <button className="text-right" onClick={() => cycle("last")}>Last{arrow("last")}</button>
+        <span>Chg</span>
+        <button className="text-right" onClick={() => cycle("chg")}>Chg%{arrow("chg")}</button>
       </div>
       {sort && <p className="px-2 py-1 text-xs opacity-60">Sorted. Click the header again to clear it, then drag rows to reorder.</p>}
-      <div className="min-h-0 flex-1 overflow-auto px-2">
+      <div className="min-h-0 flex-1 overflow-auto">
         {err && <p role="alert" className="text-red-400">{err.message}</p>}
         {itemsQ.data && !items.length && <p className="py-2 opacity-60">Empty list.</p>}
         {shown.map((w) => {
           if (w.exchange === "#") return (
-            <div key={w.id} {...dnd(w)} className={`flex items-center gap-1 border-b border-[var(--line)] pt-2 text-xs font-semibold uppercase opacity-80 ${sort ? "" : "cursor-grab"} ${over === w.id ? "border-t-2 border-t-blue-500" : ""}`}>
+            <div key={w.id} {...dnd(w)} className={`flex items-center gap-1 px-2 pb-1 pt-3 text-[11px] font-semibold uppercase text-[var(--muted)] ${sort ? "" : "cursor-grab"} ${over === w.id ? "border-t-2 border-t-blue-500" : ""}`}>
               <button aria-label={collapsed.has(w.id) ? "Expand section" : "Collapse section"} onClick={() => toggle(w.id)} className="w-4">{collapsed.has(w.id) ? "▸" : "▾"}</button>
               <span className="flex-1">{w.ticker}</span>
               <button title="Add new symbols to this section" aria-pressed={target === w.id} onClick={() => setTarget(target === w.id ? undefined : w.id)} className={`px-1 ${target === w.id ? "text-blue-400" : ""}`}>+</button>
@@ -231,25 +253,38 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
           );
           const q = qMap.get(w.id), qt = q?.data, pct = qt?.prev ? ((qt.last - qt.prev) / qt.prev) * 100 : undefined;
           return (
-            <div key={w.id} {...dnd(w)} className={`relative flex items-center gap-2 py-1 ${sort ? "" : "cursor-grab"} ${over === w.id ? "border-t-2 border-t-blue-500" : ""}`}>
-              <button aria-label={`Flag ${w.ticker}`} title="Flag symbol" onClick={() => setFlagFor(flagFor === w.id ? undefined : w.id)} className="flex h-5 w-5 items-center justify-center">
-                <span className="block h-3 w-3 rounded-[2px] border" style={{ background: w.flag ?? "transparent", borderColor: w.flag ?? "rgba(255,255,255,0.35)" }} />
-              </button>
+            <div key={w.id} {...dnd(w)} className={`group relative h-8 border-y border-transparent ${w === sel ? "bg-[var(--hover)] shadow-[inset_0_0_0_1px_var(--accent)]" : "hover:bg-[var(--hover)]"} ${over === w.id ? "border-t-[var(--accent)]" : ""}`}>
+              <button aria-label={`Flag ${w.ticker}`} title="Flag symbol" onClick={() => setFlagFor(flagFor === w.id ? undefined : w.id)} className="absolute inset-y-1 left-1 z-10 w-1.5 rounded-sm opacity-0 group-hover:opacity-100 focus:opacity-100" style={w.flag ? { background: w.flag, opacity: 1 } : { background: "var(--muted)" }} />
               {flagFor === w.id && (
-                <div className="absolute left-0 top-7 z-10 flex items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] p-1">
-                  {FLAGS.map((c) => <button key={c} aria-label={`Flag colour ${c}`} onClick={() => setFlag(w.id, c)} className="h-4 w-4 rounded-[2px]" style={{ background: c }} />)}
+                <div className="absolute left-3 top-7 z-30 flex items-center gap-1 rounded border border-[var(--line)] bg-[var(--panel)] p-1">
+                  {FLAGS.map((c) => <button key={c} aria-label={`Flag colour ${c}`} onClick={() => setFlag(w.id, c)} className="h-4 w-4 rounded-sm" style={{ background: c }} />)}
                   <button aria-label="Remove flag" onClick={() => setFlag(w.id, null)} className="px-1 text-xs">✕</button>
                 </div>
               )}
-              <Link draggable={false} className="flex-1 hover:underline" href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>{w.ticker}</Link>
-              <span>{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
-              <span className={`w-14 text-right ${pct !== undefined && pct < 0 ? "text-red-400" : "text-teal-400"}`}>{pct === undefined ? "" : `${pct.toFixed(2)}%`}</span>
-              <button aria-label={`Remove ${w.ticker}`} onClick={() => remove(w.id)} className="w-3 opacity-60 hover:opacity-100">×</button>
+              <Link draggable={false} className={`${cols} h-full`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
+                <span className="truncate text-left font-medium">{w.ticker}</span>
+                <span>{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
+                <span className={tone(pct ?? 0)}>{qt?.prev ? inr.format(qt.last - qt.prev) : ""}</span>
+                <span className={tone(pct ?? 0)}>{pct === undefined ? "" : `${pct.toFixed(2)}%`}</span>
+              </Link>
+              <button aria-label={`Remove ${w.ticker}`} title="Remove" onClick={() => remove(w.id)} className="absolute right-0 top-1/2 hidden -translate-y-1/2 rounded bg-[var(--panel)] px-1.5 group-focus-within:block group-hover:block">×</button>
             </div>
           );
         })}
         <div onDragOver={(e) => { if (dragId) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); move("end"); }} className="h-10 py-2 text-center text-xs opacity-60">{dragId ? "Drop here to move to the end" : ""}</div>
       </div>
+      {sel && info && (
+        <section aria-label="Symbol details" className="border-t-4 border-[var(--line)] p-3 tabular-nums">
+          <p className="font-semibold">{sel.ticker} <span className="font-normal text-[var(--muted)]">{sel.exchange}</span></p>
+          <p className="text-2xl font-semibold">{inr.format(info.last)} <span className="text-xs font-normal text-[var(--muted)]">INR</span></p>
+          {info.prev && <p className={tone(info.last - info.prev)}>{inr.format(info.last - info.prev)} ({(((info.last - info.prev) / info.prev) * 100).toFixed(2)}%)</p>}
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-xs">
+            <dt className="text-[var(--muted)]">Day’s range</dt><dd className="text-right">{inr.format(info.bar.low)} – {inr.format(info.bar.high)}</dd>
+            <dt className="text-[var(--muted)]">Open</dt><dd className="text-right">{inr.format(info.bar.open)}</dd>
+            <dt className="text-[var(--muted)]">Volume</dt><dd className="text-right">{info.bar.volume.toLocaleString("en-IN")}</dd>
+          </dl>
+        </section>
+      )}
     </aside>
   );
 }

@@ -265,8 +265,8 @@ export default function Chart({ symbol }: { symbol: string }) {
   const btn = "rounded px-2 py-1 hover:bg-[var(--hover)]";
 
   return (
-    <main className="flex h-dvh flex-col gap-2 p-2 text-sm">
-      <header className="flex flex-wrap items-center gap-2">
+    <main className="flex h-dvh flex-col gap-1 bg-[var(--gap)] text-[13px]">
+      <header className="flex flex-wrap items-center gap-2 bg-[var(--bg)] px-2 py-1">
         <div className="relative">
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search symbol ( / )" aria-label="Search symbol" className="rounded border border-[var(--line)] bg-transparent px-2 py-1" />
           {q && (
@@ -279,14 +279,14 @@ export default function Chart({ symbol }: { symbol: string }) {
           )}
         </div>
         <strong>{symbol}</strong>
-        {(["1D", "1W", "1M"] as const).map((t) => <button key={t} aria-pressed={t === tf} onClick={() => pickTf(t)} className={`${btn} ${t === tf ? "bg-blue-600" : ""}`}>{t}</button>)}
+        {(["1D", "1W", "1M"] as const).map((t) => <button key={t} aria-pressed={t === tf} onClick={() => pickTf(t)} className={`${btn} ${t === tf ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>{t}</button>)}
         <select aria-label="Chart type" value={type} onChange={(e) => setType(e.target.value as (typeof TYPES)[number])} className="rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1">
           {TYPES.map((t) => <option key={t}>{t}</option>)}
         </select>
-        <button aria-pressed={panel} onClick={() => setPanel(!panel)} className={`${btn} ${panel ? "bg-blue-600" : ""}`}>Indicators</button>
+        <button aria-pressed={panel} onClick={() => setPanel(!panel)} className={`${btn} ${panel ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>Indicators</button>
         <button title="Switch light / dark theme" aria-label="Switch light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={btn}>{theme === "dark" ? "☀" : "☾"}</button>
         <button onClick={shot} className={btn}>PNG</button>
-        <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-blue-600" : ""}`}>Watchlist</button>
+        <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>Watchlist</button>
         <span className="ml-auto">{exchange} {status}</span>
         {data && <span className="opacity-70">{data.provider === "mock" ? "Mock data" : "Delayed"}, as of {new Date(data.asOf).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>}
       </header>
@@ -328,8 +328,8 @@ export default function Chart({ symbol }: { symbol: string }) {
           ))}
         </p>
       )}
-      <div className="flex min-h-0 flex-1 gap-2">
-        <nav aria-label="Drawing tools" className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-[var(--line)] pr-1">
+      <div className="flex min-h-0 flex-1 gap-1">
+        <nav aria-label="Drawing tools" className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto bg-[var(--bg)] py-1">
           <ToolButton label="Cursor" icon={ICONS.cursor} on={!tool} onClick={() => pickTool(null)} />
           {GROUPS.map((g) => (
             <div key={g[0]} className="flex w-full flex-col items-center gap-0.5">
@@ -346,10 +346,10 @@ export default function Chart({ symbol }: { symbol: string }) {
             {EMOJIS.map((e) => <button key={e} onClick={() => { emojiRef.current = e; setEmojis(false); pickTool("emoji"); }} className="rounded hover:bg-[var(--hover)]">{e}</button>)}
           </div>
         )}
-        <div ref={box} className="min-h-0 min-w-0 flex-1" />
+        <div ref={box} className="min-h-0 min-w-0 flex-1 bg-[var(--bg)]" />
         {watch && <Watchlist symbol={symbol} tf={tf} />}
       </div>
-      <footer className="flex flex-wrap gap-1">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
+      <footer className="flex flex-wrap gap-1 bg-[var(--bg)] px-2 py-0.5">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
         <button onClick={() => api.current?.chart.priceScale("right").applyOptions({ autoScale: true })} className={`${btn} ml-auto`}>Auto fit</button>
         <select aria-label="Price scale" value={scale} onChange={(e) => setScale(Number(e.target.value))} className="rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1"><option value={0}>Normal</option><option value={1}>Log</option><option value={2}>Percent</option><option value={3}>Indexed to 100</option></select>
       </footer>
