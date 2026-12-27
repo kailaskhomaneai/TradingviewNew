@@ -63,6 +63,13 @@ export default function Chart({ symbol }: { symbol: string }) {
   const pending = useRef<string>(null);
   const pendingDrawings = useRef(new Map<string, Promise<string | null>>());
   const shown = useRef("");
+  const [sel, setSel] = useState<Drawing | null>(null);
+  const [magnet, setMagnet] = useState(false);
+  const [keep, setKeep] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const opts = useRef({ magnet, keep, locked });
+  useEffect(() => { opts.current = { magnet, keep, locked }; }, [magnet, keep, locked]);
+  const removed = useRef<Drawing[]>([]);
   const symbolRef = useRef(symbol);
   const exchange = symbol.split(":")[0] as Exchange;
   const status = marketStatus(new Date(), exchange);
@@ -92,6 +99,26 @@ export default function Chart({ symbol }: { symbol: string }) {
 
   useEffect(() => { const t = setTimeout(() => setTerm(q), 200); return () => clearTimeout(t); }, [q]);
 
+  const persist = useCallback((local: Drawing) => {
+    const [exchange, ticker] = symbolRef.current.split(":"), temporaryId = local.id;
+    const save = createClient().from("drawings").insert({ exchange, ticker, type: local.type, points: local.points, style: { text: local.text, color: local.color, width: local.width, dash: local.dash } }).select("id").single().then(({ data, error }) => {
+      if (error || !data) { setNote("Could not save the drawing"); return null; }
+      local.id = data.id;
+      if (api.current?.prim.selected === temporaryId) { api.current.prim.selected = data.id; setSel({ ...local }); }
+      return data.id as string;
+    });
+    pendingDrawings.current.set(temporaryId, Promise.resolve(save));
+    void save.then(() => pendingDrawings.current.delete(temporaryId));
+  }, []);
+  const saveDrawing = useCallback((d: Drawing) => {
+    void (async () => {
+      const id = (await pendingDrawings.current.get(d.id)) ?? d.id;
+      if (d.type === "measure") return;
+      const { error } = await createClient().from("drawings").update({ points: d.points, style: { text: d.text, color: d.color, width: d.width, dash: d.dash } }).eq("id", id);
+      if (error) setNote("Could not save the change");
+    })();
+  }, []);
+
   useEffect(() => {
     const chart = createChart(box.current!, { autoSize: true, crosshair: { mode: 0 }, timeScale: { rightOffset: 6 },
       rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.22 } },
@@ -116,32 +143,59 @@ export default function Chart({ symbol }: { symbol: string }) {
     chart.subscribeClick((p) => {
       const t = toolRef.current, pt = at(p);
       if (!t || !pt) return;
-      pend.current.push(pt);
+      pend.current.push(opts.current.magnet ? prim.magnet(pt) : pt);
       if (pend.current.length < POINTS[t]) return;
       const points = pend.current;
-      pend.current = []; prim.preview = undefined; toolRef.current = null; setTool(null);
+      pend.current = []; prim.preview = undefined;
+      if (!opts.current.keep) { toolRef.current = null; setTool(null); }
       let text: string | undefined;
       if (t === "text") { text = prompt("Label text")?.trim(); if (!text) return; }
       if (t === "emoji") text = emojiRef.current;
-      const [exchange, ticker] = symbolRef.current.split(":");
       const local: Drawing = { id: crypto.randomUUID(), type: t, points, text };
-      prim.drawings.push(local); prim.update();
-      if (t === "measure") return; // measurements are not saved
-      const save = createClient().from("drawings").insert({ exchange, ticker, type: t, points, style: { text } }).select("id").single().then(({ data, error }) => {
-        if (error || !data) { setNote("Could not save the drawing"); return null; }
-        local.id = data.id;
-        return data.id;
-      });
-      const temporaryId = local.id;
-      pendingDrawings.current.set(temporaryId, Promise.resolve(save));
-      void save.then(() => pendingDrawings.current.delete(temporaryId));
+      prim.drawings.push(local); prim.update(); removed.current = [];
+      if (t !== "measure") persist(local); // measurements are not saved
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 10) loadMore.current(); });
+    const el = box.current!;
+    let drag: { d: Drawing; handle: number; x: number; y: number; from: { x: number | null; y: number | null }[]; moved: boolean } | undefined;
+    const pos = (e: PointerEvent) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const down = (e: PointerEvent) => {
+      if (toolRef.current || e.button !== 0) return;
+      const { x, y } = pos(e), h = prim.hit(x, y);
+      prim.selected = h?.d.id; prim.update(); setSel(h ? { ...h.d } : null);
+      if (!h || opts.current.locked) return;
+      drag = { ...h, x, y, from: h.d.points.map((p) => prim.xy(p)), moved: false };
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag || !api.current) return;
+      const { x, y } = pos(e), { d, handle, from } = drag;
+      d.points = d.points.map((p, k) => {
+        if (handle >= 0 && handle !== k) return p;
+        const o = from[k];
+        const nx = handle >= 0 ? x : o.x === null ? null : o.x + x - drag!.x;
+        const ny = handle >= 0 ? y : o.y === null ? null : o.y + y - drag!.y;
+        const time = nx === null ? null : chart.timeScale().coordinateToTime(nx);
+        const price = ny === null ? null : api.current!.price.coordinateToPrice(ny);
+        const q = { time: (time as number | null) ?? p.time, price: price ?? p.price };
+        return opts.current.magnet && handle >= 0 ? prim.magnet(q) : q;
+      });
+      drag.moved = true; prim.update();
+    };
+    const up = () => {
+      if (!drag) return;
+      if (drag.moved) saveDrawing(drag.d);
+      drag = undefined;
+      chart.applyOptions({ handleScroll: true, handleScale: true });
+    };
+    el.addEventListener("pointerdown", down, true);
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
     api.current = { chart, price: price as ISeriesApi<SeriesType>, volume, kind: "Candles", prim };
     const onKey = (e: KeyboardEvent) => { if (e.key === "/") { e.preventDefault(); input.current?.focus(); } };
     addEventListener("keydown", onKey);
-    return () => { removeEventListener("keydown", onKey); chart.remove(); api.current = null; };
-  }, []);
+    return () => { el.removeEventListener("pointerdown", down, true); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("keydown", onKey); chart.remove(); api.current = null; };
+  }, [persist, saveDrawing]);
 
   useEffect(() => { loadMore.current = () => { if (!isFetching && !error && years < 30) setYears(Math.min(30, years + 3)); }; }, [isFetching, error, years]);
 
@@ -165,6 +219,7 @@ export default function Chart({ symbol }: { symbol: string }) {
       a.price.attachPrimitive(a.prim);
     }
     a.prim.times = data.candles.map((c) => c.time);
+    a.prim.bars = data.candles;
     a.prim.update();
     const src = type === "Heikin Ashi" ? heikinAshi(list) : list;
     const rows = ["Line", "Area", "Baseline"].includes(type) ? src.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })) : src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
@@ -204,7 +259,7 @@ export default function Chart({ symbol }: { symbol: string }) {
     const [exchange, ticker] = symbol.split(":");
     createClient().from("drawings").select("id,type,points,style").eq("exchange", exchange).eq("ticker", ticker).order("created_at").then(({ data }) => {
       if (!api.current) return;
-      api.current.prim.drawings = ((data ?? []) as (Drawing & { style?: { text?: string } })[]).map((d) => ({ ...d, text: d.style?.text }));
+      api.current.prim.drawings = ((data ?? []) as (Drawing & { style?: { text?: string; color?: string; width?: number; dash?: boolean } })[]).map((d) => ({ ...d, text: d.style?.text, color: d.style?.color, width: d.style?.width, dash: d.style?.dash }));
       api.current.prim.update();
     });
   }, [symbol]);
@@ -213,9 +268,12 @@ export default function Chart({ symbol }: { symbol: string }) {
 
   const pickTool = (t: Tool | null) => { toolRef.current = t; pend.current = []; if (api.current) api.current.prim.preview = undefined; setTool(t); };
   const undo = useCallback(() => {
-    const prim = api.current?.prim, last = prim?.drawings.pop();
-    if (!prim || !last) return;
-    prim.update();
+    const prim = api.current?.prim;
+    if (!prim || opts.current.locked) return;
+    const k = prim.drawings.findIndex((d) => d.id === prim.selected);
+    const [last] = prim.drawings.splice(k < 0 ? prim.drawings.length - 1 : k, 1);
+    if (!last) return;
+    removed.current.push(last); prim.select(); setSel(null); prim.update();
     const pendingSave = pendingDrawings.current.get(last.id);
     void (async () => {
       const persistedId = pendingSave ? await pendingSave : last.id;
@@ -223,15 +281,30 @@ export default function Chart({ symbol }: { symbol: string }) {
       if (persistedId) await createClient().from("drawings").delete().eq("id", persistedId);
     })();
   }, []);
+  const redo = useCallback(() => {
+    const prim = api.current?.prim, d = removed.current.pop();
+    if (!prim || !d) return;
+    const copy = { ...d, id: crypto.randomUUID() };
+    prim.drawings.push(copy); prim.update();
+    if (copy.type !== "measure") persist(copy);
+  }, [persist]);
+  useEffect(() => { removed.current = []; if (api.current) api.current.prim.selected = undefined; }, [symbol]);
+  const restyle = (patch: Partial<Drawing>) => {
+    const d = api.current?.prim.drawings.find((x) => x.id === api.current?.prim.selected);
+    if (!d) return;
+    Object.assign(d, patch); api.current!.prim.update(); setSel({ ...d }); saveDrawing(d);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === "Escape") pickTool(null);
-      if (e.key === "Delete") undo();
+      if (e.key === "Delete" || e.key === "Backspace") undo();
+      if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === "y") { e.preventDefault(); redo(); }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, redo]);
 
   const shot = () => {
     api.current?.chart.takeScreenshot().toBlob((b) => {
@@ -339,8 +412,21 @@ export default function Chart({ symbol }: { symbol: string }) {
           ))}
           <hr className="my-1 w-8 border-[var(--line)]" />
           <ToolButton label={hide ? "Show drawings" : "Hide drawings"} icon={hide ? ICONS.eyeoff : ICONS.eye} on={hide} onClick={() => setHide(!hide)} />
-          <ToolButton label="Delete last drawing (Del)" icon={ICONS.trash} on={false} onClick={undo} />
+          <ToolButton label="Delete selected or last drawing (Del)" icon={ICONS.trash} on={false} onClick={undo} />
+          <ToolButton label="Restore deleted drawing (Ctrl+Y)" icon={<span className="text-lg">↷</span>} on={false} onClick={redo} />
+          <ToolButton label="Magnet" icon={<span className="text-lg">🧲</span>} on={magnet} onClick={() => setMagnet(!magnet)} />
+          <ToolButton label="Stay in drawing mode" icon={<span className="text-lg">✎</span>} on={keep} onClick={() => setKeep(!keep)} />
+          <ToolButton label="Lock all drawings" icon={<span className="text-lg">{locked ? "🔒" : "🔓"}</span>} on={locked} onClick={() => setLocked(!locked)} />
         </nav>
+        {sel && (
+          <div role="toolbar" aria-label="Drawing style" className="fixed left-16 top-28 z-30 flex items-center gap-2 rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1">
+            <span>{TOOLS[sel.type].name}</span>
+            <input type="color" aria-label="Colour" value={sel.color ?? "#f7c948"} onChange={(e) => restyle({ color: e.target.value })} className="h-6 w-8 bg-transparent" />
+            <select aria-label="Line width" value={sel.width ?? 1.5} onChange={(e) => restyle({ width: Number(e.target.value) })} className="bg-[var(--panel)]">{[1, 1.5, 2, 3, 4].map((n) => <option key={n} value={n}>{n}px</option>)}</select>
+            <label><input type="checkbox" checked={!!sel.dash} onChange={(e) => restyle({ dash: e.target.checked })} /> Dashed</label>
+            <button onClick={undo} className="px-1">Delete</button>
+          </div>
+        )}
         {emojis && (
           <div role="dialog" aria-label="Pick an emoji" className="fixed left-16 top-40 z-30 grid w-80 grid-cols-8 gap-1 rounded border border-[var(--line)] bg-[var(--panel)] p-2 text-xl">
             {EMOJIS.map((e) => <button key={e} onClick={() => { emojiRef.current = e; setEmojis(false); pickTool("emoji"); }} className="rounded hover:bg-[var(--hover)]">{e}</button>)}

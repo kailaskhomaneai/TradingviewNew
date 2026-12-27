@@ -7,6 +7,10 @@ const dot = (cx: number, cy: number) => <circle cx={cx} cy={cy} r="1.8" fill="va
 
 /** Line-style icons in the manner of TradingView's drawing toolbar. */
 export const ICONS: Record<string, ReactNode> = {
+  info: <span className="text-lg">ⓘ</span>,
+  cross: <span className="text-lg">┼</span>,
+  circle: <span className="text-lg">○</span>,
+  triangle: <span className="text-lg">△</span>,
   cursor: svg(<path d="M12 3v7M12 14v7M3 12h7M14 12h7" />),
   trend: svg(<><path d="M5 19L19 5" />{dot(5, 19)}{dot(19, 5)}</>),
   ray: svg(<><path d="M5 17L21 6" />{dot(5, 17)}</>),
@@ -29,8 +33,8 @@ export const ICONS: Record<string, ReactNode> = {
 
 /** Toolbar groups, separated by a thin rule. */
 export const GROUPS = [
-  ["trend", "ray", "extline", "hline", "hray", "vline", "channel"],
-  ["fib", "rect", "arrow"],
+  ["trend", "ray", "extline", "info", "cross", "hline", "hray", "vline", "channel"],
+  ["fib", "rect", "circle", "triangle", "arrow"],
   ["text", "emoji"],
   ["measure", "prange"],
 ] as const;
