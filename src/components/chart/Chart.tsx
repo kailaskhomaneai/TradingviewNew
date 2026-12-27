@@ -6,6 +6,7 @@ import { DrawingsPrimitive, POINTS, TOOLS, type Drawing, type Pt, type Tool } fr
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Watchlist from "./Watchlist";
+import { embedded, IndicatorTemplates, useEmbed } from "./embed";
 import { GROUPS, ICONS, ToolButton } from "./ToolIcons";
 import { heikinAshi } from "@/lib/indicators/calc";
 import { REGISTRY } from "@/lib/indicators";
@@ -371,6 +372,13 @@ export default function Chart({ symbol }: { symbol: string }) {
     if (need > years) { pending.current = label; setYears(need); } else applyRange(label, candles);
   };
 
+  useEmbed(api, symbol, { tf, type, scale, insts }, (p) => {
+    if (p.tf && p.tf !== tf) pickTf(p.tf as Timeframe);
+    if (p.type) setType(p.type as (typeof TYPES)[number]);
+    if (p.scale !== undefined) setScale(p.scale);
+    if (p.insts) { setInsts(p.insts); nextUid.current = Math.max(0, ...p.insts.map((n) => n.uid)) + 1; }
+  });
+
   let i = candles.findIndex((c) => c.time === hover);
   if (i < 0) i = candles.length - 1;
   const bar = candles[i];
@@ -400,12 +408,14 @@ export default function Chart({ symbol }: { symbol: string }) {
         <button title="Switch light / dark theme" aria-label="Switch light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={btn}>{theme === "dark" ? "☀" : "☾"}</button>
         <button onClick={shot} className={btn}>PNG</button>
         <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>Watchlist</button>
+        {!embedded() && <a href={`/multi?s=${encodeURIComponent(symbol)}`} className={btn}>Layouts</a>}
         <span className="ml-auto">{exchange} {status}</span>
         {data && <span className="opacity-70">{data.provider === "mock" ? "Mock data" : "Delayed"}, as of {new Date(data.asOf).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>}
       </header>
       {(tool || note) && <p>{tool && <span className="opacity-70">{TOOLS[tool].name}: click {POINTS[tool]} point{POINTS[tool] > 1 ? "s" : ""} on the chart (Esc cancels)</span>}{note && <span role="alert" className="text-red-400"> {note}</span>}</p>}
       {panel && (
         <section className="rounded border border-[var(--line)] bg-[var(--panel)] p-2">
+          <IndicatorTemplates insts={insts} onApply={(t) => { setInsts(t); nextUid.current = Math.max(0, ...t.map((n) => n.uid)) + 1; }} />
           <div className="flex flex-wrap gap-1">
             {Object.values(REGISTRY).map((d) => (
               <button key={d.id} className={btn} onClick={() => setInsts([...insts, { uid: nextUid.current++, id: d.id, params: Object.fromEntries(d.params.map((p) => [p.key, p.default])) }])}>+ {d.name}</button>
@@ -489,7 +499,7 @@ export default function Chart({ symbol }: { symbol: string }) {
           </div>
         )}
         <div ref={box} className="min-h-0 min-w-0 flex-1 bg-[var(--bg)]" />
-        {watch && <Watchlist symbol={symbol} tf={tf} />}
+        {watch && !embedded() && <Watchlist symbol={symbol} tf={tf} />}
       </div>
       <footer className="flex flex-wrap gap-1 bg-[var(--bg)] px-2 py-0.5">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
         <button onClick={() => api.current?.chart.priceScale("right").applyOptions({ autoScale: true })} className={`${btn} ml-auto`}>Auto fit</button>
