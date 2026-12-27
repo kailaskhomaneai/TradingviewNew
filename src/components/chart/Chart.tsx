@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Watchlist from "./Watchlist";
 import { embedded, IndicatorTemplates, useEmbed } from "./embed";
+import { useChartTools } from "./tools";
 import { GROUPS, ICONS, ToolButton } from "./ToolIcons";
 import { heikinAshi } from "@/lib/indicators/calc";
 import { REGISTRY } from "@/lib/indicators";
@@ -47,6 +48,7 @@ export default function Chart({ symbol }: { symbol: string }) {
   const [type, setType] = useState<(typeof TYPES)[number]>("Candles");
   const [insts, setInsts] = useState<Inst[]>([]);
   const [panel, setPanel] = useState(false);
+  const [replay, setReplay] = useState<number | null>(null);
   const [tool, setTool] = useState<Tool | null>(null);
   const [watch, setWatch] = useState(true); // open by default, remembered after hydration
   const [hide, setHide] = useState(false);
@@ -92,7 +94,7 @@ export default function Chart({ symbol }: { symbol: string }) {
     retry: 1,
   });
   const results = useQuery({ queryKey: ["search", term], queryFn: () => get<SymbolInfo[]>(`/api/symbols/search?q=${encodeURIComponent(term)}`), enabled: !!term });
-  const candles = useMemo(() => data?.candles ?? [], [data]);
+  const candles = useMemo(() => { const all = data?.candles ?? []; return replay === null ? all : all.slice(0, replay); }, [data, replay]);
   const values = useMemo(() => insts.map((n) => REGISTRY[n.id].compute(candles, n.params)), [candles, insts]);
 
   useEffect(() => {
@@ -229,7 +231,7 @@ export default function Chart({ symbol }: { symbol: string }) {
     return () => { el.removeEventListener("dblclick", dbl); el.removeEventListener("pointerdown", down, true); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("keydown", onKey); chart.remove(); api.current = null; };
   }, [commit]);
 
-  useEffect(() => { loadMore.current = () => { if (!isFetching && !error && years < 30) setYears(Math.min(30, years + 3)); }; }, [isFetching, error, years]);
+  useEffect(() => { loadMore.current = () => { if (replay === null && !isFetching && !error && years < 30) setYears(Math.min(30, years + 3)); }; }, [isFetching, error, years, replay]);
 
   const applyRange = useCallback((label: string, list: Candle[]) => {
     const last = list.at(-1);
@@ -243,15 +245,15 @@ export default function Chart({ symbol }: { symbol: string }) {
     if (!api.current || !data) return;
     const a = api.current;
     const { chart, volume } = a;
-    const list = data.candles;
+    const list = candles;
     if (a.kind !== type) {
       chart.removeSeries(a.price);
       a.price = makeSeries(chart, type, list[0]?.close ?? 0);
       a.kind = type;
       a.price.attachPrimitive(a.prim);
     }
-    a.prim.times = data.candles.map((c) => c.time);
-    a.prim.bars = data.candles;
+    a.prim.times = list.map((c) => c.time);
+    a.prim.bars = list;
     a.prim.update();
     const src = type === "Heikin Ashi" ? heikinAshi(list) : list;
     const rows = ["Line", "Area", "Baseline"].includes(type) ? src.map((c) => ({ time: c.time as UTCTimestamp, value: c.close })) : src.map((c) => ({ ...c, time: c.time as UTCTimestamp }));
@@ -264,7 +266,7 @@ export default function Chart({ symbol }: { symbol: string }) {
       chart.timeScale().setVisibleLogicalRange({ from: list.length - 150, to: list.length });
     }
     if (pending.current) { applyRange(pending.current, list); pending.current = null; }
-  }, [data, isPlaceholderData, tf, applyRange, type]);
+  }, [data, candles, isPlaceholderData, tf, applyRange, type]);
 
   useEffect(() => {
     const a = api.current;
@@ -366,7 +368,7 @@ export default function Chart({ symbol }: { symbol: string }) {
     api.current?.chart.applyOptions({ layout: { background: { color: light ? "#ffffff" : "#131722" }, textColor: light ? "#131722" : "#d1d4dc" }, grid: { vertLines: { color: grid }, horzLines: { color: grid } } });
   }, [theme]);
 
-  const pickTf = (t: Timeframe) => { setTf(t); setYears(START[t]); history.replaceState(null, "", `?tf=${t}`); };
+  const pickTf = (t: Timeframe) => { setReplay(null); setTf(t); setYears(START[t]); history.replaceState(null, "", `?tf=${t}`); };
   const pickRange = (label: string) => {
     const need = label === "All" ? 30 : label === "5Y" ? 6 : 2;
     if (need > years) { pending.current = label; setYears(need); } else applyRange(label, candles);
@@ -378,6 +380,8 @@ export default function Chart({ symbol }: { symbol: string }) {
     if (p.scale !== undefined) setScale(p.scale);
     if (p.insts) { setInsts(p.insts); nextUid.current = Math.max(0, ...p.insts.map((n) => n.uid)) + 1; }
   });
+
+  const tools = useChartTools(api, { symbol, tf, type, theme, candles, total: data?.candles.length ?? 0, scale, setScale, replay, setReplay });
 
   let i = candles.findIndex((c) => c.time === hover);
   if (i < 0) i = candles.length - 1;
@@ -408,6 +412,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         <button title="Switch light / dark theme" aria-label="Switch light or dark theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={btn}>{theme === "dark" ? "☀" : "☾"}</button>
         <button onClick={shot} className={btn}>PNG</button>
         <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>Watchlist</button>
+        {!embedded() && tools}
         {!embedded() && <a href={`/multi?s=${encodeURIComponent(symbol)}`} className={btn}>Layouts</a>}
         <span className="ml-auto">{exchange} {status}</span>
         {data && <span className="opacity-70">{data.provider === "mock" ? "Mock data" : "Delayed"}, as of {new Date(data.asOf).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>}
