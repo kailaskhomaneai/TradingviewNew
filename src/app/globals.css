@@ -1,5 +1,5 @@
 @import "tailwindcss";
 
-:root { --bg: #131722; --panel: #1e222d; --fg: #d1d4dc; --line: rgba(255, 255, 255, 0.2); --hover: rgba(255, 255, 255, 0.1); }
-:root[data-theme="light"] { --bg: #ffffff; --panel: #f0f3fa; --fg: #131722; --line: rgba(0, 0, 0, 0.2); --hover: rgba(0, 0, 0, 0.08); }
-body { background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
+:root { --bg: #131722; --panel: #1e222d; --fg: #d1d4dc; --muted: #787b86; --line: #2a2e39; --gap: #2a2e39; --hover: #2a2e39; --accent: #2962ff; --up: #089981; --down: #f23645; }
+:root[data-theme="light"] { --bg: #ffffff; --panel: #ffffff; --fg: #131722; --muted: #6a6d78; --line: #e0e3eb; --gap: #e0e3eb; --hover: #f0f3fa; }
+body { background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif; }
