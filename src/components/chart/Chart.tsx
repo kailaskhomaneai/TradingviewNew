@@ -457,15 +457,6 @@ export default function Chart({ symbol }: { symbol: string }) {
           <span className={change < 0 ? "text-red-400" : "text-teal-400"}>{inr.format(change)} ({(i > 0 ? (change / candles[i - 1].close) * 100 : 0).toFixed(2)}%)</span>
           {bar.volume > 0 && ` Vol ${compact.format(bar.volume)}`}</p>
       )}
-      {insts.length > 0 && (
-        <p className="flex flex-wrap gap-3">
-          {insts.map((n, k) => (
-            <span key={n.uid}>{REGISTRY[n.id].name}({Object.values(n.params).join(",")}){values[k].map((r, j) => (
-              <span key={j} style={{ color: REGISTRY[n.id].outputs[j].color }}> {r[i] === undefined ? "–" : inr.format(r[i] as number)}</span>
-            ))}</span>
-          ))}
-        </p>
-      )}
       <div className="flex min-h-0 flex-1 gap-1">
         <nav aria-label="Drawing tools" className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto bg-[var(--bg)] py-1">
           <ToolButton label="Cursor" icon={ICONS.cursor} on={!tool} onClick={() => pickTool(null)} />
@@ -515,7 +506,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         )}
         <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--bg)]">
           <div ref={box} className="h-full w-full" />
-          <IndicatorLegend insts={insts} onChange={setInsts} />
+          <IndicatorLegend insts={insts} onChange={setInsts} values={insts.map((_, k) => values[k].map((r) => (r[i] === undefined ? "–" : inr.format(r[i] as number))))} />
         </div>
         {watch && !embedded() && <Watchlist symbol={symbol} tf={tf} />}
       </div>

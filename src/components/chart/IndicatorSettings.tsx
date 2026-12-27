@@ -7,20 +7,21 @@ const btn = "rounded px-2 py-1 hover:bg-[var(--hover)]";
 const defaults = (id: string) => Object.fromEntries(REGISTRY[id].params.map((p) => [p.key, p.default]));
 
 /** One row per active indicator, with its settings dialog (inputs and style). */
-export default function IndicatorLegend({ insts, onChange }: { insts: Inst[]; onChange: (i: Inst[]) => void }) {
+export default function IndicatorLegend({ insts, onChange, values }: { insts: Inst[]; onChange: (i: Inst[]) => void; values: string[][] }) {
   const [draft, setDraft] = useState<Inst>();
   const update = (n: Inst) => onChange(insts.map((m) => (m.uid === n.uid ? n : m)));
   const def = draft && REGISTRY[draft.id];
   return (
     <>
       <ul className="absolute left-2 top-1 z-10 text-xs">
-        {insts.map((n) => (
+        {insts.map((n, k) => (
           <li key={n.uid} className={`flex items-center gap-1 ${n.off ? "opacity-50" : ""}`}>
             <button title="Settings" className="rounded px-1 hover:bg-[var(--hover)]" onClick={() => setDraft(n)}>
               <strong>{REGISTRY[n.id].name}</strong> {REGISTRY[n.id].params.map((p) => n.params[p.key]).join(", ")} ⚙
             </button>
             <button aria-label={n.off ? "Show" : "Hide"} onClick={() => update({ ...n, off: !n.off })}>{n.off ? "🚫" : "👁"}</button>
             <button aria-label="Remove" className="px-1" onClick={() => onChange(insts.filter((m) => m.uid !== n.uid))}>✕</button>
+            {values[k]?.map((v, j) => <span key={j} className="tabular-nums" style={{ color: n.colors?.[j] ?? REGISTRY[n.id].outputs[j].color }}>{v}</span>)}
           </li>
         ))}
       </ul>

@@ -15,7 +15,7 @@ const FLAGS = ["#ef5350", "#ff9800", "#f7c948", "#26a69a", "#2962ff", "#a78bfa"]
 const inr = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ib = "rounded px-2 py-1 hover:bg-[var(--hover)]";
 const mi = "block w-full px-3 py-1.5 text-left hover:bg-[var(--hover)] disabled:opacity-40";
-const cols = "grid grid-cols-[minmax(0,1fr)_5rem_4rem_4rem] items-center gap-1 pl-3 pr-2 text-right tabular-nums";
+const cols = "grid grid-cols-[minmax(0,1fr)_var(--wl-last)_var(--wl-pct)] items-center gap-1 pl-3 pr-2 text-right tabular-nums";
 const tone = (n: number) => (n < 0 ? "text-[var(--down)]" : "text-[var(--up)]");
 
 /** Coloured initials in place of a company logo; the same ticker always gets the same colour. */
@@ -35,6 +35,18 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState<"add" | "more">();
   const [width, setWidth] = useState(320);
+  const [col, setCol] = useState(() => { try { return { last: 80, pct: 64, ...JSON.parse(localStorage.getItem("wl-cols") ?? "{}") } as { last: number; pct: number }; } catch { return { last: 80, pct: 64 }; } });
+  // Dragging a divider to the right narrows the column after it, which widens the symbol names.
+  const grip = (key: "last" | "pct") => (
+    <span role="separator" aria-label="Drag to resize column" className="absolute -left-1 inset-y-0 w-2 cursor-col-resize touch-none border-l border-[var(--muted)] hover:border-[var(--accent)]"
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const right = e.currentTarget.parentElement!.getBoundingClientRect().right;
+        const next = { ...col, [key]: Math.round(Math.min(130, Math.max(44, right - e.clientX))) };
+        setCol(next); localStorage.setItem("wl-cols", JSON.stringify(next));
+      }} />
+  );
   const [flagFor, setFlagFor] = useState<string>();
   const [target, setTarget] = useState<string>(); // section that new symbols are added to
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -95,7 +107,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
         if (!res.ok) throw new Error(body.error);
         const c = body.candles as Candle[];
         if (!c.length) throw new Error("No data");
-        return { last: c[c.length - 1].close, prev: c.at(-2)?.close, bar: c[c.length - 1] };
+        return { last: c[c.length - 1].close, prev: c.at(-2)?.close };
       },
     })),
   });
@@ -227,7 +239,6 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const has = items.some((w) => w.exchange === exchange && w.ticker === ticker);
   const err = lists.error ?? itemsQ.error;
   const sel = items.find((w) => w.exchange === exchange && w.ticker === ticker);
-  const info = sel ? qMap.get(sel.id)?.data : undefined;
   const resize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const w = Math.min(520, Math.max(280, window.innerWidth - e.clientX));
@@ -236,7 +247,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const item = (label: string, run: () => void) => <button className={mi} onClick={() => { setMenu(undefined); run(); }}>{label}</button>;
 
   return (
-    <aside style={{ width }} className="relative flex max-w-[85vw] shrink-0 flex-col overflow-hidden bg-[var(--bg)] text-[13px]">
+    <aside style={{ width, "--wl-last": `${col.last}px`, "--wl-pct": `${col.pct}px` } as React.CSSProperties} className="relative flex max-w-[85vw] shrink-0 flex-col overflow-hidden bg-[var(--bg)] text-[13px]">
       <div aria-hidden onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize touch-none hover:bg-[var(--accent)]" />
       <div className="relative flex items-center gap-1 border-b border-[var(--line)] p-2">
         <select aria-label="Watchlist" value={current ?? ""} onChange={(e) => setActive(e.target.value)} className="min-w-0 flex-1 cursor-pointer rounded bg-[var(--bg)] py-1 text-sm font-semibold hover:bg-[var(--hover)]">
@@ -293,9 +304,8 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
       {target && <p className="px-3 py-1 text-xs opacity-70">Adding to “{items.find((w) => w.id === target)?.ticker}” <button aria-label="Stop adding to section" onClick={() => setTarget(undefined)}>✕</button></p>}
       <div className={`${cols} border-b border-[var(--line)] py-1 text-xs text-[var(--muted)]`}>
         <button className="text-left" onClick={() => cycle("symbol")}>Symbol{arrow("symbol")}</button>
-        <button className="text-right" onClick={() => cycle("last")}>Last{arrow("last")}</button>
-        <span>Chg</span>
-        <button className="text-right" onClick={() => cycle("chg")}>Chg%{arrow("chg")}</button>
+        <span className="relative">{grip("last")}<button onClick={() => cycle("last")}>Last{arrow("last")}</button></span>
+        <span className="relative">{grip("pct")}<button onClick={() => cycle("chg")}>Chg%{arrow("chg")}</button></span>
       </div>
       {sort && <p className="px-2 py-1 text-xs opacity-60">Sorted. Click the header again to clear it, then drag rows to reorder.</p>}
       <div className="min-h-0 flex-1 overflow-auto">
@@ -321,9 +331,8 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
                 </div>
               )}
               <Link draggable={false} onClick={(e) => { click(e, w.id); onOpenChart(e, w.exchange, w.ticker, tf); }} className={`${cols} h-full select-none`} href={`/chart/${w.exchange}:${encodeURIComponent(w.ticker)}?tf=${tf}`}>
-                <span className="flex min-w-0 items-center gap-1.5 text-left font-medium"><Logo ticker={w.ticker} /><span className="truncate">{w.ticker}</span></span>
-                <span>{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
-                <span className={tone(pct ?? 0)}>{qt?.prev ? inr.format(qt.last - qt.prev) : ""}</span>
+                <span className="flex min-w-0 items-center gap-1.5 text-left font-medium"><Logo ticker={w.ticker} /><span className="truncate" title={w.ticker}>{w.ticker}</span></span>
+                <span className="truncate">{qt ? inr.format(qt.last) : q?.error ? "n/a" : "…"}</span>
                 <span className={tone(pct ?? 0)}>{pct === undefined ? "" : `${pct.toFixed(2)}%`}</span>
               </Link>
               <button aria-label={`Remove ${w.ticker}`} title="Remove" onClick={() => remove(w.id)} className="absolute right-0 top-1/2 hidden -translate-y-1/2 rounded bg-[var(--panel)] px-1.5 group-focus-within:block group-hover:block">×</button>
@@ -332,18 +341,6 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
         })}
         <div onDragOver={(e) => { if (dragId) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); move("end"); }} className="h-10 py-2 text-center text-xs opacity-60">{dragId ? "Drop here to move to the end" : ""}</div>
       </div>
-      {sel && info && (
-        <section aria-label="Symbol details" className="border-t-4 border-[var(--line)] p-3 tabular-nums">
-          <p className="flex items-center gap-2 font-semibold"><Logo ticker={sel.ticker} />{sel.ticker} <span className="font-normal text-[var(--muted)]">{sel.exchange}</span></p>
-          <p className="text-2xl font-semibold">{inr.format(info.last)} <span className="text-xs font-normal text-[var(--muted)]">INR</span></p>
-          {info.prev && <p className={tone(info.last - info.prev)}>{inr.format(info.last - info.prev)} ({(((info.last - info.prev) / info.prev) * 100).toFixed(2)}%)</p>}
-          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 text-xs">
-            <dt className="text-[var(--muted)]">Day’s range</dt><dd className="text-right">{inr.format(info.bar.low)} – {inr.format(info.bar.high)}</dd>
-            <dt className="text-[var(--muted)]">Open</dt><dd className="text-right">{inr.format(info.bar.open)}</dd>
-            <dt className="text-[var(--muted)]">Volume</dt><dd className="text-right">{info.bar.volume.toLocaleString("en-IN")}</dd>
-          </dl>
-        </section>
-      )}
     </aside>
   );
 }
