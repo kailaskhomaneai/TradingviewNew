@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { search, symbols } from "../../market/symbols";
-import type { MarketDataProvider } from "../provider";
+import type { Candle, MarketDataProvider } from "../provider";
+import { upstoxHistory } from "./upstox";
 
 const nums = z.array(z.number().nullable());
 const schema = z.object({ chart: z.object({ result: z.array(z.object({
@@ -53,11 +54,19 @@ export const yahooProvider: MarketDataProvider = {
   async getCandles({ symbol, exchange, from, to }) {
     const known = symbols.find((s) => s.ticker === symbol && s.exchange === exchange);
     const id = known?.yahoo ?? (exchange === "GLOBAL" ? symbol : `${symbol}.${exchange === "NSE" ? "NS" : "BO"}`);
-    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(id)}?interval=1d&period1=${from}&period2=${to}`,
-      { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
-    if (res.status === 429) throw new Error("Yahoo is rate limiting requests. Try again in a few minutes.");
-    if (res.status === 404) throw new Error(`Symbol not found: ${exchange}:${symbol}`);
-    if (!res.ok) throw new Error(`Yahoo request failed (${res.status})`);
-    return parseYahoo(await res.json(), exchange === "GLOBAL");
+    const fromYahoo = async (): Promise<Candle[]> => {
+      const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(id)}?interval=1d&period1=${from}&period2=${to}`,
+        { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (res.status === 429) throw new Error("Yahoo is rate limiting requests. Try again in a few minutes.");
+      if (res.status === 404) throw new Error(`Symbol not found: ${exchange}:${symbol}`);
+      if (!res.ok) throw new Error(`Yahoo request failed (${res.status})`);
+      return parseYahoo(await res.json(), exchange === "GLOBAL");
+    };
+    if (!known?.upstox) return fromYahoo();
+    // Older days come from Upstox; Yahoo supplies the latest day.
+    const [history, latest] = await Promise.all([upstoxHistory(known.upstox, from, to), fromYahoo().catch(() => [])]);
+    const all = [...new Map([...history, ...latest].map((c) => [c.time, c])).values()].sort((x, y) => x.time - y.time);
+    if (!all.length) throw new Error(`No data for ${exchange}:${symbol} right now`);
+    return all;
   },
 };

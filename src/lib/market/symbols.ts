@@ -16,9 +16,15 @@ const world = [["^GSPC", "S&P 500 SPX", true], ["^IXIC", "Nasdaq Composite", tru
   ["^HSI", "Hang Seng", true], ["^FTSE", "FTSE 100", true], ["^GDAXI", "DAX", true], ["GC=F", "Gold futures XAUUSD", false], ["SI=F", "Silver futures XAGUSD", false],
   ["CL=F", "Crude oil WTI", false], ["INR=X", "US dollar to rupee USDINR", false], ["BTC-USD", "Bitcoin", false]] as const;
 
-export const symbols: (SymbolInfo & { yahoo: string })[] = [
+// Indices for which Yahoo has almost no history: names to try on Upstox.
+const history: Record<string, string[]> = {
+  "NIFTY MIDCAP 100": ["NIFTY MIDCAP 100", "Nifty Midcap 100"],
+  "NIFTY SMALLCAP 100": ["NIFTY SMLCAP 100", "Nifty Smlcap 100", "NIFTY SMALLCAP 100"],
+};
+
+export const symbols: (SymbolInfo & { yahoo: string; upstox?: string[] })[] = [
   ...stocks.map(([ticker, name]) => ({ ticker, name, exchange: "NSE" as const, isIndex: false, yahoo: `${ticker}.NS` })),
-  ...indices.map(([exchange, ticker, yahoo, also]) => ({ ticker, name: `${ticker} ${also}`.trim(), exchange, isIndex: true, yahoo })),
+  ...indices.map(([exchange, ticker, yahoo, also]) => ({ ticker, name: `${ticker} ${also}`.trim(), exchange, isIndex: true, yahoo, upstox: history[ticker] })),
   ...world.map(([ticker, name, isIndex]) => ({ ticker, name, exchange: "GLOBAL" as const, isIndex, yahoo: ticker })),
 ];
 export const search = (q: string) =>
