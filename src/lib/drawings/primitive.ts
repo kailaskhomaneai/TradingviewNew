@@ -1,6 +1,6 @@
 import type { ISeriesPrimitive, SeriesAttachedParameter, Time } from "lightweight-charts";
 
-export type Tool = "trend" | "ray" | "extline" | "hline" | "hray" | "vline" | "rect" | "channel" | "fib" | "arrow" | "text" | "measure" | "prange" | "emoji" | "info" | "cross" | "circle" | "triangle" | "angle" | "pitchfork" | "flat" | "ellipse" | "brush" | "path" | "callout" | "plabel" | "note";
+export type Tool = "fibext" | "trend" | "ray" | "extline" | "hline" | "hray" | "vline" | "rect" | "channel" | "fib" | "arrow" | "text" | "measure" | "prange" | "emoji" | "info" | "cross" | "circle" | "triangle" | "angle" | "pitchfork" | "flat" | "ellipse" | "brush" | "path" | "callout" | "plabel" | "note";
 export type Pt = { time: number; price: number };
 export type Drawing = { id: string; type: Tool; points: Pt[]; text?: string; color?: string; width?: number; dash?: boolean; off?: boolean };
 export const TOOLS: Record<Tool, { name: string; icon: string; points: number }> = {
@@ -8,7 +8,7 @@ export const TOOLS: Record<Tool, { name: string; icon: string; points: number }>
   extline: { name: "Extended line", icon: "⟷", points: 2 }, hline: { name: "Horizontal line", icon: "─", points: 1 },
   hray: { name: "Horizontal ray", icon: "⊢", points: 1 }, vline: { name: "Vertical line", icon: "│", points: 1 },
   rect: { name: "Rectangle", icon: "▭", points: 2 }, channel: { name: "Parallel channel", icon: "⫽", points: 3 },
-  fib: { name: "Fib retracement", icon: "Fib", points: 2 }, arrow: { name: "Arrow", icon: "➚", points: 2 },
+  fib: { name: "Fib retracement", icon: "Fib", points: 2 }, fibext: { name: "Trend-based Fib extension", icon: "Ext", points: 3 }, arrow: { name: "Arrow", icon: "➚", points: 2 },
   text: { name: "Text", icon: "T", points: 1 }, measure: { name: "Measure", icon: "↔", points: 2 },
   prange: { name: "Price range", icon: "⇕", points: 2 }, emoji: { name: "Emoji / icon", icon: "☺", points: 1 },
   info: { name: "Info line", icon: "ⓘ", points: 2 }, cross: { name: "Cross line", icon: "┼", points: 1 },
@@ -177,6 +177,21 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
         if (d.type === "channel" && x3 !== null && y3 !== null) {
           const dy = y3 - (x2 !== x1 ? y1 + ((y2 - y1) / (x2 - x1)) * (x3 - x1) : y1);
           seg(x1, y1, x2, y2, 0); seg(x1, y1 + dy, x2, y2 + dy, 0);
+        }
+        if (d.type === "fibext") {
+          seg(x1, y1, x2, y2, 0);
+          const c = d.points[2];
+          if (c && x3 !== null && y3 !== null) {
+            seg(x2, y2, x3, y3, 0);
+            // Levels project the first move (point 1 to 2) from point 3.
+            const end = Math.max(x3 + 120, x3 + Math.abs(x2 - x1));
+            for (const l of [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618]) {
+              const price = c.price + (b.price - a.price) * l, y = this.p!.series.priceToCoordinate(price);
+              if (y === null) continue;
+              seg(x3, y, end, y, 0);
+              ctx.fillText(`${l} (${price.toFixed(2)})`, end + 4, y + 4);
+            }
+          }
         }
         if (d.type === "fib") for (const l of FIB) {
           const price = b.price + (a.price - b.price) * l, y = Y(price);

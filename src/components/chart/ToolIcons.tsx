@@ -28,6 +28,7 @@ export const ICONS: Record<string, ReactNode> = {
   hray: svg(<><path d="M5 12h16" />{dot(5, 12)}</>),
   vline: svg(<><path d="M12 3v18" />{dot(12, 12)}</>),
   channel: svg(<path d="M3 14L17 5M7 20L21 11M3 14v0" />),
+  fibext: svg(<><path d="M3 19L9 8l4 6" /><path d="M13 14h8M13 10h8M13 6h8" /></>),
   fib: svg(<><path d="M4 6h16M4 10h16M4 14h16M4 18h16" /><path d="M6 18L18 6" strokeDasharray="2 2" /></>),
   rect: svg(<><rect x="5" y="7" width="14" height="10" rx="1" />{dot(5, 7)}{dot(19, 17)}</>),
   arrow: svg(<path d="M5 19L19 5M10 5h9v9" />),
@@ -43,7 +44,7 @@ export const ICONS: Record<string, ReactNode> = {
 /** Toolbar groups, separated by a thin rule. */
 export const GROUPS = [
   ["trend", "ray", "extline", "info", "cross", "hline", "hray", "vline", "channel", "flat", "pitchfork", "angle"],
-  ["fib", "rect", "circle", "triangle", "ellipse", "arrow", "brush", "path"],
+  ["fib", "fibext", "rect", "circle", "triangle", "ellipse", "arrow", "brush", "path"],
   ["text", "callout", "plabel", "note", "emoji"],
   ["measure", "prange"],
 ] as const;

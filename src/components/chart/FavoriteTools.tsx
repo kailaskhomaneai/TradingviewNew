@@ -27,7 +27,7 @@ export default function FavoriteTools({ tool, onPick }: { tool: Tool | null; onP
         <button title="Choose favourite tools" aria-expanded={open} onClick={() => setOpen(!open)} className="h-9 px-2 text-[#f7a600] hover:bg-[var(--hover)]">★{!favs.length && " Add favourites"}</button>
       </div>
       {open && (
-        <ul className="max-h-72 w-60 overflow-y-auto border-t border-[var(--line)]">
+        <ul className="grid max-h-[60vh] w-[26rem] max-w-[90vw] grid-cols-2 overflow-y-auto border-t border-[var(--line)]">
           {(Object.keys(TOOLS) as Tool[]).map((t) => (
             <li key={t}><button aria-pressed={favs.includes(t)} onClick={() => toggle(t)} className="flex w-full justify-between px-3 py-1 text-left hover:bg-[var(--hover)]">
               {TOOLS[t].name}<span className={favs.includes(t) ? "text-[#f7a600]" : "text-[var(--muted)]"}>{favs.includes(t) ? "★" : "☆"}</span>
