@@ -6,6 +6,7 @@ import { DrawingsPrimitive, POINTS, TOOLS, type Drawing, type Pt, type Tool } fr
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import Watchlist from "./Watchlist";
+import FavoriteTools from "./FavoriteTools";
 import IndicatorLegend, { type Inst } from "./IndicatorSettings";
 import { onOpenChart } from "./go";
 import { embedded, IndicatorTemplates, useEmbed } from "./embed";
@@ -434,7 +435,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         <button aria-pressed={watch} onClick={() => { localStorage.setItem("watch", watch ? "0" : "1"); setWatch(!watch); }} className={`${btn} ${watch ? "bg-[var(--hover)] text-[var(--accent)]" : ""}`}>Watchlist</button>
         {!embedded() && tools}
         {!embedded() && <a href={`/multi?s=${encodeURIComponent(symbol)}`} className={btn}>Layouts</a>}
-        <span className="ml-auto">{exchange} {status}</span>
+        <span className="ml-auto">{exchange === "GLOBAL" ? "Global market" : `${exchange} ${status}`}</span>
         {data && <span className="opacity-70">{data.provider === "mock" ? "Mock data" : "Delayed"}, as of {new Date(data.asOf).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>}
       </header>
       {(tool || note) && <p>{tool && <span className="opacity-70">{TOOLS[tool].name}: click {POINTS[tool]} point{POINTS[tool] > 1 ? "s" : ""} on the chart (Esc cancels)</span>}{note && <span role="alert" className="text-red-400"> {note}</span>}</p>}
@@ -506,6 +507,7 @@ export default function Chart({ symbol }: { symbol: string }) {
         )}
         <div className="relative min-h-0 min-w-0 flex-1 bg-[var(--bg)]">
           <div ref={box} className="h-full w-full" />
+          {!embedded() && <FavoriteTools tool={tool} onPick={pickTool} />}
           <IndicatorLegend insts={insts} onChange={setInsts} values={insts.map((_, k) => values[k].map((r) => (r[i] === undefined ? "–" : inr.format(r[i] as number))))} />
         </div>
         {watch && !embedded() && <Watchlist symbol={symbol} tf={tf} />}

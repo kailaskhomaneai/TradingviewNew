@@ -2,7 +2,7 @@ import holidays from "./holidays.json";
 
 /** Minutes after IST midnight. Verify against current exchange notices. */
 export const PRE_OPEN = 9 * 60, OPEN = 9 * 60 + 15, CLOSE = 15 * 60 + 30;
-export type Exchange = "NSE" | "BSE";
+export type Exchange = "NSE" | "BSE" | "GLOBAL";
 export type MarketStatus = "Open" | "Pre-open" | "Closed";
 
 const list: { date: string; exchange: string; description: string }[] = holidays;

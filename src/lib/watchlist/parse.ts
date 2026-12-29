@@ -1,5 +1,5 @@
 /** Index names TradingView uses that differ from this app's. */
-const ALIAS: Record<string, string> = { NIFTY: "NIFTY 50", BANKNIFTY: "NIFTY BANK" };
+const ALIAS: Record<string, string> = { NIFTY: "NIFTY 50", BANKNIFTY: "NIFTY BANK", CNX500: "NIFTY 500", CNXMIDCAP: "NIFTY MIDCAP 100", CNXSMALLCAP: "NIFTY SMALLCAP 100" };
 const HEADERS = new Set(["SYMBOL", "TICKER", "NAME", "SCRIPT", "SCRIP", "STOCK"]);
 
 /** Reads a TradingView watchlist export (NSE:TCS,NSE:INFY, with ###Section markers) or an Excel/CSV column of symbols. */
@@ -18,8 +18,8 @@ export function parseSymbols(text: string): { exchange: string; ticker: string }
     const exchange = m ? m[1].toUpperCase() : "NSE";
     const base = (m ? m[2] : tok).trim().toUpperCase();
     const ticker = ALIAS[base] ?? base;
-    if ((exchange !== "NSE" && exchange !== "BSE") || HEADERS.has(ticker)) continue;
-    if (!ALIAS[base] && !/^[A-Z0-9&-]+$/.test(ticker)) continue;
+    if (!["NSE", "BSE", "GLOBAL"].includes(exchange) || HEADERS.has(ticker)) continue;
+    if (!ALIAS[base] && !(exchange === "GLOBAL" ? /^[A-Z0-9&.^=_-]+$/ : /^[A-Z0-9&-]+$/).test(ticker)) continue;
     if (seen.has(exchange + ticker)) continue;
     seen.add(exchange + ticker);
     out.push({ exchange, ticker });

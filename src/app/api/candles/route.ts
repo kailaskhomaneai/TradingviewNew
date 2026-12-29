@@ -5,7 +5,7 @@ import { yahooProvider } from "@/lib/data/providers/yahoo";
 import { resample } from "@/lib/data/resample";
 import type { Candle } from "@/lib/data/provider";
 
-const query = z.object({ symbol: z.string().regex(/^(NSE|BSE):[A-Z0-9 &-]+$/), tf: z.enum(["1D", "1W", "1M"]),
+const query = z.object({ symbol: z.string().regex(/^((NSE|BSE):[A-Z0-9 &_-]+|GLOBAL:[A-Z0-9 &.^=_-]+)$/), tf: z.enum(["1D", "1W", "1M"]),
   from: z.coerce.number().int(), to: z.coerce.number().int() });
 const cache = new Map<string, { at: number; data: Promise<Candle[]> }>();
 
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   if (!p.success) return Response.json({ error: "Invalid symbol, timeframe or range" }, { status: 400 });
   const provider = process.env.MARKET_DATA_PROVIDER === "yahoo" ? yahooProvider : mockProvider;
   const { symbol, tf, from, to } = p.data;
-  const [exchange, ticker] = symbol.split(":") as ["NSE" | "BSE", string];
+  const [exchange, ticker] = symbol.split(":") as ["NSE" | "BSE" | "GLOBAL", string];
   const key = `${provider.name}|${symbol}|${from}|${to}`;
   let hit = cache.get(key);
   if (!hit || Date.now() - hit.at > 60_000) {
