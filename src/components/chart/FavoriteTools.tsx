@@ -13,7 +13,7 @@ export default function FavoriteTools({ tool, onPick }: { tool: Tool | null; onP
     setFavs(next); localStorage.setItem("fav-tools", JSON.stringify(next));
   };
   return (
-    <div className="absolute z-20 rounded border border-[var(--line)] bg-[var(--panel)] shadow-lg" style={{ left: pos.x, top: pos.y }}>
+    <div className="app-fav absolute z-20 rounded border border-[var(--line)] bg-[var(--panel)] shadow-lg" style={{ left: pos.x, top: pos.y }}>
       <div className="flex items-center">
         <span title="Drag to move" className="cursor-move touch-none px-1 text-[var(--muted)]"
           onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}

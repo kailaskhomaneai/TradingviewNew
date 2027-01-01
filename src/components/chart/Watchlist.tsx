@@ -247,7 +247,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
   const item = (label: string, run: () => void) => <button className={mi} onClick={() => { setMenu(undefined); run(); }}>{label}</button>;
 
   return (
-    <aside style={{ width, "--wl-last": `${col.last}px`, "--wl-pct": `${col.pct}px` } as React.CSSProperties} className="relative flex max-w-[85vw] shrink-0 flex-col overflow-hidden bg-[var(--bg)] text-[13px]">
+    <aside style={{ width, "--wl-last": `${col.last}px`, "--wl-pct": `${col.pct}px` } as React.CSSProperties} className="app-watch relative flex max-w-[85vw] shrink-0 flex-col overflow-hidden bg-[var(--bg)] text-[13px]">
       <div aria-hidden onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize touch-none hover:bg-[var(--accent)]" />
       <div className="relative flex items-center gap-1 border-b border-[var(--line)] p-2">
         <select aria-label="Watchlist" value={current ?? ""} onChange={(e) => setActive(e.target.value)} className="min-w-0 flex-1 cursor-pointer rounded bg-[var(--bg)] py-1 text-sm font-semibold hover:bg-[var(--hover)]">
@@ -302,7 +302,7 @@ export default function Watchlist({ symbol, tf }: { symbol: string; tf: string }
         </div>
       )}
       {target && <p className="px-3 py-1 text-xs opacity-70">Adding to “{items.find((w) => w.id === target)?.ticker}” <button aria-label="Stop adding to section" onClick={() => setTarget(undefined)}>✕</button></p>}
-      <div className={`${cols} border-b border-[var(--line)] py-1 text-xs text-[var(--muted)]`}>
+      <div className={`${cols} wl-head border-b border-[var(--line)] py-1 text-xs text-[var(--muted)]`}>
         <button className="text-left" onClick={() => cycle("symbol")}>Symbol{arrow("symbol")}</button>
         <span className="relative">{grip("last")}<button onClick={() => cycle("last")}>Last{arrow("last")}</button></span>
         <span className="relative">{grip("pct")}<button onClick={() => cycle("chg")}>Chg%{arrow("chg")}</button></span>

@@ -39,6 +39,8 @@ function makeSeries(chart: IChartApi, type: string, base: number): ISeriesApi<Se
   return s as ISeriesApi<SeriesType>;
 }
 
+const isPhone = () => window.matchMedia("(max-width: 768px), (max-height: 500px) and (pointer: coarse)").matches;
+
 export default function Chart({ symbol }: { symbol: string }) {
   // Browser-only preferences are loaded after hydration to keep SSR deterministic.
   const [tf, setTf] = useState<Timeframe>("1D");
@@ -83,7 +85,9 @@ export default function Chart({ symbol }: { symbol: string }) {
   const symbolRef = useRef(symbol);
   const exchange = symbol.split(":")[0] as Exchange;
   const [seen, setSeen] = useState(symbol);
-  if (seen !== symbol) { setSeen(symbol); setReplay(null); }
+  const [more, setMore] = useState(false);
+  const [draw, setDraw] = useState(false);
+  if (seen !== symbol) { setSeen(symbol); setReplay(null); if (isPhone()) setWatch(false); }
   const status = marketStatus(new Date(), exchange);
 
   const { data, error, isFetching, isPlaceholderData } = useQuery({
@@ -117,7 +121,7 @@ export default function Chart({ symbol }: { symbol: string }) {
     const params = new URLSearchParams(window.location.search);
     const requestedTf = params.get("tf");
     if (requestedTf === "1W" || requestedTf === "1M") setTf(requestedTf);
-    setWatch(localStorage.getItem("watch") !== "0");
+    setWatch(!isPhone() && localStorage.getItem("watch") !== "0");
     setTheme(localStorage.getItem("theme") ?? "dark");
   }, []);
 
@@ -411,8 +415,8 @@ export default function Chart({ symbol }: { symbol: string }) {
   const btn = "rounded px-2 py-1 hover:bg-[var(--hover)]";
 
   return (
-    <main className="flex h-dvh flex-col gap-1 bg-[var(--gap)] text-[13px]">
-      <header className="flex flex-wrap items-center gap-2 bg-[var(--bg)] px-2 py-1">
+    <main data-more={more || undefined} data-draw={draw || undefined} className="flex h-dvh flex-col gap-1 bg-[var(--gap)] text-[13px]">
+      <header className="app-header flex flex-wrap items-center gap-2 bg-[var(--bg)] px-2 py-1">
         <div className="relative">
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search symbol ( / )" aria-label="Search symbol" className="rounded border border-[var(--line)] bg-transparent px-2 py-1" />
           {q && (
@@ -459,7 +463,7 @@ export default function Chart({ symbol }: { symbol: string }) {
           {bar.volume > 0 && ` Vol ${compact.format(bar.volume)}`}</p>
       )}
       <div className="flex min-h-0 flex-1 gap-1">
-        <nav aria-label="Drawing tools" className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto bg-[var(--bg)] py-1">
+        <nav aria-label="Drawing tools" className="app-tools flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto bg-[var(--bg)] py-1">
           <ToolButton label="Cursor" icon={ICONS.cursor} on={!tool} onClick={() => pickTool(null)} />
           {GROUPS.map((g) => (
             <div key={g[0]} className="flex w-full flex-col items-center gap-0.5">
@@ -512,10 +516,19 @@ export default function Chart({ symbol }: { symbol: string }) {
         </div>
         {watch && !embedded() && <Watchlist symbol={symbol} tf={tf} />}
       </div>
-      <footer className="flex flex-wrap gap-1 bg-[var(--bg)] px-2 py-0.5">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
+      <footer className="app-range flex flex-wrap gap-1 bg-[var(--bg)] px-2 py-0.5">{Object.keys(RANGES).map((r) => <button key={r} onClick={() => pickRange(r)} className={btn}>{r}</button>)}
         <button onClick={() => api.current?.chart.priceScale("right").applyOptions({ autoScale: true })} className={`${btn} ml-auto`}>Auto fit</button>
         <select aria-label="Price scale" value={scale} onChange={(e) => setScale(Number(e.target.value))} className="rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-1"><option value={0}>Normal</option><option value={1}>Log</option><option value={2}>Percent</option><option value={3}>Indexed to 100</option></select>
       </footer>
+      {!embedded() && (
+        <nav aria-label="Sections" className="app-bar">
+          <button aria-pressed={watch} onClick={() => setWatch(!watch)}>☰<br />Watchlist</button>
+          <button onClick={() => { setWatch(false); setPanel(false); setDraw(false); setMore(false); }}>📈<br />Chart</button>
+          <button aria-pressed={draw} onClick={() => { setWatch(false); setDraw(!draw); }}>✎<br />Draw</button>
+          <button aria-pressed={panel} onClick={() => { setWatch(false); setPanel(!panel); }}>ƒx<br />Indicators</button>
+          <button aria-pressed={more} onClick={() => { setWatch(false); setMore(!more); }}>⋯<br />More</button>
+        </nav>
+      )}
     </main>
   );
 }

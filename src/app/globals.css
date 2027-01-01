@@ -3,3 +3,27 @@
 :root { --bg: #131722; --panel: #1e222d; --fg: #d1d4dc; --muted: #787b86; --line: #2a2e39; --gap: #2a2e39; --hover: #2a2e39; --accent: #2962ff; --up: #089981; --down: #f23645; }
 :root[data-theme="light"] { --bg: #ffffff; --panel: #ffffff; --fg: #131722; --muted: #6a6d78; --line: #e0e3eb; --gap: #e0e3eb; --hover: #f0f3fa; }
 body { background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif; }
+
+/* Phone layout: full-screen chart, bottom bar, watchlist as its own screen. */
+.app-bar { display: none; }
+@media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+  .app-bar { display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--bg); }
+  .app-bar button { min-height: 3rem; font-size: 12px; }
+  .app-bar button[aria-pressed="true"] { color: var(--accent); }
+  .app-header { gap: 0.25rem; }
+  .app-header > :nth-child(n + 7) { display: none; }
+  .app-header > :first-child { width: 100%; }
+  .app-header > :first-child input { width: 100%; }
+  main[data-more] .app-header > :nth-child(n + 7) { display: revert; }
+  .app-tools { display: none !important; }
+  main[data-draw] .app-tools { display: flex !important; }
+  .app-range { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  .app-watch { position: fixed; inset: 0 0 calc(3rem + env(safe-area-inset-bottom, 0px)) 0; z-index: 35; width: 100% !important; max-width: none !important; font-size: 15px; }
+  .app-watch .group { height: 3rem; padding-right: 2rem; }
+  .app-watch .wl-head { padding-right: 2.5rem; }
+  .app-watch [title="Remove"] { display: block; }
+  .app-fav { left: 4px !important; top: auto !important; bottom: 4px; max-width: calc(100% - 8px); display: flex; flex-direction: column-reverse; }
+  .app-fav > div { overflow-x: auto; }
+  section[aria-label="Indicators"], div[role="dialog"], form[role="dialog"], div[role="toolbar"][aria-label="Drawing style"] { left: 4px !important; right: 4px; width: auto !important; translate: none; flex-wrap: wrap; }
+  input, select, textarea { font-size: 16px; }
+}
